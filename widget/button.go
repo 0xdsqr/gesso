@@ -1,0 +1,68 @@
+package widget
+
+import (
+	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/vellum/gfx"
+	"github.com/0xdsqr/vellum/input"
+	"github.com/0xdsqr/vellum/ui"
+)
+
+type Kind uint8
+
+const (
+	Secondary Kind = iota
+	Primary
+	Ghost
+	Danger
+)
+
+type Button struct {
+	Label    string
+	Kind     Kind
+	Icon     func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
+	Small    bool
+	Disabled bool
+}
+
+func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
+	t := cx.Theme()
+	c := t.Color
+	fg, bg, border := c.Text, c.Raised, c.Border
+	switch b.Kind {
+	case Primary:
+		fg, bg, border = c.TextOnAccent, c.Accent, gfx.Color{}
+	case Danger:
+		fg, bg, border = c.TextOnAccent, c.Danger, gfx.Color{}
+	case Ghost:
+		bg, border = gfx.Color{}, gfx.Color{}
+	}
+	if !b.Disabled {
+		switch {
+		case cx.Pressed(key):
+			bg = over(bg, c.Pressed)
+		case cx.Hovered(key):
+			bg = over(bg, c.Hover)
+		}
+	} else {
+		fg, bg, border = fade(fg, disabledAlpha), fade(bg, disabledAlpha), fade(border, disabledAlpha)
+	}
+	h, pad, face := t.Size.Control, t.Space.M, t.Type.Strong
+	if b.Small {
+		h, pad, face = t.Size.ControlSmall, t.Space.S, t.Type.SmallStrong
+	}
+	n := ui.Row().Key(key).H(h).Pad(geom.Sym(0, pad)).Gap(6).Align(ui.Center).Radius(t.Radius.M).Bg(bg)
+	if b.Icon != nil {
+		icon := b.Icon
+		n.Add(ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { icon(cv, r, fg) }).W(14).H(14))
+	}
+	if b.Label != "" {
+		n.Add(ui.Label(b.Label, face, fg))
+	}
+	if border.A > 0 {
+		n.Border(1, border)
+	}
+	if b.Disabled {
+		return n.Cursor(input.CursorDefault)
+	}
+	return n.OnClick(onClick).Focusable()
+}
