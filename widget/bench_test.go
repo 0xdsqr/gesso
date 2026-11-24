@@ -133,3 +133,20 @@ func BenchmarkDialogFrame(b *testing.B) {
 		r.Draw(c)
 	}
 }
+
+func BenchmarkProgressFrame(b *testing.B) {
+	r := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		col := ui.Col().Gap(12).Pad(geom.All(24))
+		col.Add(Tabs{Options: []string{"Overview", "Activity", "Settings"}, Selected: 1}.Node(cx, "tabs", func(int) {}))
+		for range 10 {
+			col.Add(Progress{Value: 0.4}.Node(cx), Progress{Indeterminate: true}.Node(cx))
+		}
+		return col
+	})
+	r.SetTheme(theme.Dark(theme.Fallback()))
+	c := gfx.NewCanvas(1600, 1200, 2)
+	r.Draw(c)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}
