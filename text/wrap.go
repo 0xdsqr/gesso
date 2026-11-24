@@ -6,7 +6,70 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
-func (fc *Face) Wrap(s string, width float32) []string {
+type wrapKey struct {
+	s     string
+	width float32
+	pre   bool
+}
+
+type truncKey struct {
+	s     string
+	width float32
+}
+
+const maxCachedWraps = 1024
+
+func (fc *Face) Wrap(s string, width float32) []string { return fc.cachedWrap(s, width, false) }
+
+func (fc *Face) WrapPre(s string, width float32) []string { return fc.cachedWrap(s, width, true) }
+
+func (fc *Face) cachedWrap(s string, width float32, pre bool) []string {
+	k := wrapKey{s, width, pre}
+	if l, ok := fc.wraps[k]; ok {
+		return l
+	}
+	if len(fc.wraps) >= maxCachedWraps {
+		clear(fc.wraps)
+	}
+	var l []string
+	if pre {
+		l = fc.wrapPre(s, width)
+	} else {
+		l = fc.wrap(s, width)
+	}
+	fc.wraps[k] = l
+	return l
+}
+
+func (fc *Face) Truncate(s string, width float32, ellipsis string) string {
+	if fc.Measure(s) <= width {
+		return s
+	}
+	k := truncKey{s, width}
+	if t, ok := fc.truncs[k]; ok {
+		return t
+	}
+	if len(fc.truncs) >= maxCachedWraps {
+		clear(fc.truncs)
+	}
+	avail := width - fc.Measure(ellipsis)
+	end := 0
+	fc.walk(s, toFixed(fc.size), func(i int, _ sfnt.GlyphIndex, x float32) bool {
+		if x > avail {
+			return false
+		}
+		end = i
+		return true
+	})
+	t := s[:end] + ellipsis
+	if avail < 0 {
+		t = ""
+	}
+	fc.truncs[k] = t
+	return t
+}
+
+func (fc *Face) wrap(s string, width float32) []string {
 	var lines []string
 	space := fc.Measure(" ")
 	for para := range strings.SplitSeq(s, "\n") {
@@ -66,7 +129,7 @@ func (fc *Face) fitPrefix(s string, width float32) int {
 	return len(s)
 }
 
-func (fc *Face) WrapPre(s string, width float32) []string {
+func (fc *Face) wrapPre(s string, width float32) []string {
 	var lines []string
 	for l := range strings.SplitSeq(s, "\n") {
 		for len(l) > 1 && fc.Measure(l) > width {

@@ -16,9 +16,10 @@ const (
 )
 
 var (
-	sinkFloat float32
-	sinkLines []string
-	sinkFont  *Font
+	sinkFloat  float32
+	sinkLines  []string
+	sinkFont   *Font
+	sinkString string
 )
 
 func BenchmarkParseFont(b *testing.B) {
@@ -116,7 +117,7 @@ func BenchmarkDrawListWarm(b *testing.B) {
 func BenchmarkWrapParagraph(b *testing.B) {
 	fc := Fallback().Face(13)
 	for b.Loop() {
-		sinkLines = fc.Wrap(paragraph, 360)
+		sinkLines = fc.wrap(paragraph, 360)
 	}
 }
 
@@ -124,6 +125,20 @@ func BenchmarkWrapPreLog(b *testing.B) {
 	fc := FallbackMono().Face(11.5)
 	log := strings.Repeat("FAIL    acme/render/text    0.188s --- FAIL: TestFallbackGlyphs (0.03s) glyph missing from fallback mask cache\n", 40)
 	for b.Loop() {
-		sinkLines = fc.WrapPre(log, 520)
+		sinkLines = fc.wrapPre(log, 520)
+	}
+}
+
+func BenchmarkWrapCached(b *testing.B) {
+	fc := Fallback().Face(13)
+	for b.Loop() {
+		sinkLines = fc.Wrap(paragraph, 360)
+	}
+}
+
+func BenchmarkTruncate(b *testing.B) {
+	fc := Fallback().Face(13)
+	for b.Loop() {
+		sinkString = fc.Truncate(paragraph, 200, "…")
 	}
 }

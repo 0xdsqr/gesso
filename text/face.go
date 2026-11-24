@@ -30,6 +30,8 @@ type Face struct {
 	runes   map[rune]sfnt.GlyphIndex
 	advs    []advances
 	widths  map[string]float32
+	wraps   map[wrapKey][]string
+	truncs  map[truncKey]string
 }
 
 type advances struct {
@@ -58,7 +60,7 @@ type glyphMask struct {
 const boldStrength = 1.0 / 32
 
 func newFace(f *Font, size float32, bold bool) *Face {
-	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]sfnt.GlyphIndex{}, widths: map[string]float32{}}
+	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]sfnt.GlyphIndex{}, widths: map[string]float32{}, wraps: map[wrapKey][]string{}, truncs: map[truncKey]string{}}
 	if bold {
 		fc.bold = boldStrength
 	}
