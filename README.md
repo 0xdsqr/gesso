@@ -1,5 +1,21 @@
 # vellum
 
+vellum is a small, fast UI toolkit for Go. It draws every pixel itself on the CPU, talks to macOS through AppKit without cgo, and keeps a whole app inside one Go binary that opens its first frame in about 130 ms.
+
+![A vellum window with a card and a list](docs/vellum.png)
+
+## Features
+
+- **Pure Go, no cgo.** Builds with `CGO_ENABLED=0`; macOS is reached at runtime through [purego](https://github.com/ebitengine/purego).
+- **Declarative layout.** Rows, columns and stacks with grow, padding, gaps, alignment, clipping and scroll views, rebuilt each frame from plain Go.
+- **Software rendering.** Retina-aware canvas with rounded rectangles, strokes, paths (lines, quadratic and cubic curves, arcs), linear gradients, clipping and image blending.
+- **Text.** The system font (SF on macOS) with Go fonts as fallback, a glyph cache, kerning, bold, and word or preformatted wrapping.
+- **Input.** Mouse, scroll and keyboard with modifiers; hover and press tracking, clicks and double clicks, cursors, and window dragging.
+- **Text fields.** Single and multi-line editing, word movement, clipboard, and masked entry for secrets.
+- **Animation.** Eased values that ask for frames only while they move, so an idle window draws nothing.
+- **macOS platform.** Windows with a tall title bar, menu commands, frames from the display link, light and dark appearance, clipboard, keychain and the app icon.
+- **Measured.** Benchmarks for every package and a launch benchmark gated at 500 ms in CI, all through Nix.
+
 ## Benchmarks
 
 | Benchmark | Time/op | Bytes/op | Allocs/op |
