@@ -20,6 +20,7 @@ type Button struct {
 	Label    string
 	Kind     Kind
 	Icon     func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
+	Trailing func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
 	Small    bool
 	Disabled bool
 }
@@ -57,6 +58,10 @@ func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
 	}
 	if b.Label != "" {
 		n.Add(ui.Label(b.Label, face, fg))
+	}
+	if b.Trailing != nil {
+		trailing := b.Trailing
+		n.Add(ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { trailing(cv, r, fg) }).W(14).H(14))
 	}
 	if border.A > 0 {
 		n.Border(1, border)

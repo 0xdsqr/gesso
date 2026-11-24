@@ -92,3 +92,44 @@ func BenchmarkTyping(b *testing.B) {
 		r.Handle(del)
 	}
 }
+
+func BenchmarkMenuOpenFrame(b *testing.B) {
+	r, c := newRoot()
+	r.Focus("g0")
+	f := &form{value: 40}
+	open := true
+	r2 := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		n := f.view(cx)
+		if open {
+			cx.Overlay(ui.Overlay{Anchor: "b0", Place: ui.Below, Gap: 4, OnDismiss: func() {}}, func() *ui.Node {
+				return Menu{Width: 220, Items: []MenuItem{
+					{Label: "Rename", Shortcut: "⌘R"}, {Label: "Duplicate", Shortcut: "⌘D"}, {Separator: true}, {Label: "Delete", Danger: true},
+				}}.Node(cx, "menu", func() {})
+			})
+		}
+		return n
+	})
+	r2.SetTheme(r.Theme())
+	r2.Draw(c)
+	for b.Loop() {
+		r2.Draw(c)
+	}
+}
+
+func BenchmarkDialogFrame(b *testing.B) {
+	f := &form{value: 40}
+	r := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		n := f.view(cx)
+		Dialog{Title: "Delete this project?", Message: "Its files and history are removed for everyone.", Actions: []*ui.Node{
+			Button{Label: "Cancel"}.Node(cx, "d0", func() {}),
+			Button{Label: "Delete", Kind: Danger}.Node(cx, "d1", func() {}),
+		}}.Show(cx, "dlg", func() {})
+		return n
+	})
+	r.SetTheme(theme.Dark(theme.Fallback()))
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r.Draw(c)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}
