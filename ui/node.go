@@ -54,6 +54,7 @@ type Node struct {
 	drag     bool
 	draw     func(c *gfx.Canvas, r geom.Rect)
 	offset   geom.Point
+	list     *listSpec
 
 	frame     geom.Rect
 	scrollMax float32

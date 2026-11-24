@@ -54,6 +54,54 @@ func (l *list) view(cx *Ctx) *Node {
 	).Pad(geom.Insets{Top: 8, Right: 8, Bottom: 8})
 }
 
+func (l *list) row(cx *Ctx, i int) *Node {
+	key := "row:" + strconv.Itoa(i)
+	bg := gfx.Color{}
+	if i == 0 || cx.Hovered(key) {
+		bg = selected
+	}
+	return Row(
+		Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(18).H(18),
+		Col(Label(l.titles[i], l.title, fg), Label(l.metas[i], l.meta, muted)).Gap(4).Grow(1),
+		Label("4m", l.meta, muted),
+	).Key(key).Gap(12).Align(Center).Pad(geom.Insets{Left: 12, Right: 8}).Radius(8).Bg(bg).OnClick(func() {})
+}
+
+func (l *list) virtual(cx *Ctx) *Node {
+	rows := List(len(l.titles), 52, func(i int) *Node { return l.row(cx, i) }).Key("list").Grow(1).Gap(2).Pad(geom.Insets{Left: 8, Right: 8, Bottom: 8})
+	return Row(
+		Col().W(220),
+		Col(Row(Label("Actions", l.title, fg)).H(52).Pad(geom.Insets{Left: 20}), rows).Grow(1).Bg(panel).Radius(12).Clip(),
+	).Pad(geom.Insets{Top: 8, Right: 8, Bottom: 8})
+}
+
+func benchVirtualFrame(b *testing.B, n int) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r := NewRoot(newList(n).virtual)
+	r.Draw(c)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}
+
+func BenchmarkVirtualFrame1000(b *testing.B) { benchVirtualFrame(b, 1000) }
+
+func BenchmarkVirtualFrame100000(b *testing.B) { benchVirtualFrame(b, 100000) }
+
+func BenchmarkVirtualScroll100000(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r := NewRoot(newList(100000).virtual)
+	r.Draw(c)
+	ev := input.Event{Kind: input.Scroll, Pos: geom.Point{X: 400, Y: 400}, Delta: geom.Point{Y: -40}}
+	for b.Loop() {
+		if r.ScrollOffset("list") > 5000000 {
+			r.SetScrollOffset("list", 0)
+		}
+		r.Handle(ev)
+		r.Draw(c)
+	}
+}
+
 func BenchmarkBuildList1000(b *testing.B) {
 	l := newList(1000)
 	r := NewRoot(l.view)

@@ -26,6 +26,7 @@ func (n *Node) intrinsic() geom.Size {
 func (n *Node) measure() geom.Size {
 	var s geom.Size
 	switch {
+	case n.list != nil:
 	case n.face != nil && n.wrap:
 		for _, l := range n.lines(-1) {
 			s.W = max(s.W, n.face.Measure(l))
@@ -156,6 +157,10 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 	r.Y += n.offset.Y
 	n.frame = r
 	n.scrollMax = 0
+	if n.list != nil {
+		n.placeList(r, offsets)
+		return
+	}
 	if len(n.children) == 0 {
 		return
 	}
