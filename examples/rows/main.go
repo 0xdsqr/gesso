@@ -43,8 +43,7 @@ func main() {
 
 	var win *platform.Window
 	root := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
-		rows := ui.Col().Key("list").ScrollY().Grow(1).Gap(2).Pad(geom.Insets{Left: 8, Right: 8, Bottom: 8})
-		for i := range titles {
+		rows := ui.List(len(titles), 52, func(i int) *ui.Node {
 			key := "row:" + strconv.Itoa(i)
 			bg := gfx.Color{}
 			switch {
@@ -53,12 +52,12 @@ func main() {
 			case cx.Hovered(key):
 				bg = hover
 			}
-			rows.Add(ui.Row(
+			return ui.Row(
 				ui.Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(10).H(10),
 				ui.Col(ui.Label(titles[i], title, foreground), ui.Label(metas[i], meta, muted)).Gap(4).Grow(1),
-			).Key(key).H(52).Gap(12).Align(ui.Center).Pad(geom.Insets{Left: 14, Right: 8}).Radius(8).Bg(bg).
-				OnClick(func() { pick = i }))
-		}
+			).Key(key).Gap(12).Align(ui.Center).Pad(geom.Insets{Left: 14, Right: 8}).Radius(8).Bg(bg).
+				OnClick(func() { pick = i })
+		}).Key("list").Grow(1).Gap(2).Pad(geom.Insets{Left: 8, Right: 8, Bottom: 8})
 		return ui.Col(
 			ui.Row(ui.Label(fmt.Sprintf("%d rows", len(titles)), heading, foreground)).H(52).Align(ui.Center).Pad(geom.Insets{Left: 92}).DragWindow(),
 			rows,
