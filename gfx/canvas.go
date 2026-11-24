@@ -167,32 +167,23 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 
 	edge := int(math.Ceil(float64(max(radius, stroke)))) + 1
 	ix0, ix1 := int(r.X)+edge, int(r.MaxX())-edge
+	s0, s1 := max(ix0, x0), min(ix1, x1)
 	for py := y0; py < y1; py++ {
 		fy := float32(py) + 0.5
 		row := c.Pix[py*c.Stride:]
-		inCorner := fy < r.Y+radius+1 || fy > r.MaxY()-radius-1
-		if inCorner || ix0 >= ix1 || stroke > 0 && (fy < r.Y+stroke+1 || fy > r.MaxY()-stroke-1) {
-
+		if s0 >= s1 {
 			for px := x0; px < x1; px++ {
 				blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
 			}
 			continue
 		}
-		for px := x0; px < min(ix0, x1); px++ {
+		for px := x0; px < s0; px++ {
 			blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
 		}
-		for px := max(ix1, x0); px < x1; px++ {
+		for px := s1; px < x1; px++ {
 			blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
 		}
-		if stroke > 0 {
-			continue
-		}
-
-		a := cover(cx, fy)
-		s0, s1 := max(ix0, x0), min(ix1, x1)
-		if s0 < s1 {
-			fillSpan(row[s0*4:s1*4], col, a)
-		}
+		fillSpan(row[s0*4:s1*4], col, cover(cx, fy))
 	}
 }
 
