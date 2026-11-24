@@ -32,6 +32,8 @@ type state struct {
 	saved      string
 	clicks     int
 	pick       int
+	tab        int
+	busy       bool
 	items      []string
 	sort       int
 	more       bool
@@ -92,6 +94,16 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 			widget.Checkbox{Label: "Disabled", Checked: true, Disabled: true}.Node(cx, "c-off", nil),
 			ui.Spacer(),
 			widget.Switch{Label: "Disabled", Disabled: true}.Node(cx, "s-off", nil),
+		),
+	)
+
+	progress := float32(s.volume) / 100
+	status := section("TABS AND PROGRESS",
+		widget.Tabs{Options: []string{"Overview", "Activity", "Settings"}, Selected: s.tab}.Node(cx, "tabs", func(i int) { s.tab = i }),
+		row(ui.Label("Upload", t.Type.Body, c.Text).W(80), widget.Progress{Value: progress}.Node(cx).Grow(1), ui.Label(strconv.Itoa(int(s.volume))+"%", t.Type.Small, c.TextMuted).W(32)),
+		row(
+			widget.Switch{Label: "Syncing", On: s.busy}.Node(cx, "busy", func(v bool) { s.busy = v }).W(110),
+			widget.Progress{Indeterminate: s.busy, Value: 0}.Node(cx).Grow(1),
 		),
 	)
 
@@ -194,7 +206,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Row(ui.Label("Gallery", t.Type.Title, c.Text)).H(52).Align(ui.Center).Pad(geom.Insets{Left: 92}).DragWindow(),
 		ui.Col(
 			ui.Row(
-				ui.Col(buttons, toggles).Gap(t.Space.XL).Grow(1),
+				ui.Col(buttons, toggles, status).Gap(t.Space.XL).Grow(1),
 				ui.Col(choices, inputs, overlays).Gap(t.Space.XL).Grow(1),
 			).Gap(t.Space.XL).Align(ui.Start),
 			lists,
@@ -213,7 +225,7 @@ func main() {
 	hover := flag.String("hover", "", "key to hover long enough for its tooltip")
 	flag.Parse()
 
-	s := &state{notify: true, sync: true, period: 1, volume: 64}
+	s := &state{notify: true, sync: true, period: 1, volume: 64, busy: true}
 	for i := range 10000 {
 		s.items = append(s.items, "Item "+strconv.Itoa(i+1))
 	}
