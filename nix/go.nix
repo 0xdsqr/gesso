@@ -10,7 +10,7 @@ buildGoModule {
     ) ../.;
   };
 
-  vendorHash = null;
+  vendorHash = "sha256-Tvz0AYdS8TjbowSYQRAQLNkOrwZi4is34n8okIoApFs=";
   env = {
     CGO_ENABLED = "0";
     GOTOOLCHAIN = "local";
