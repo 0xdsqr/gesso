@@ -1,6 +1,10 @@
 package text
 
-import "strings"
+import (
+	"strings"
+
+	"golang.org/x/image/font/sfnt"
+)
 
 func (fc *Face) Wrap(s string, width float32) []string {
 	var lines []string
@@ -39,22 +43,27 @@ func (fc *Face) Wrap(s string, width float32) []string {
 }
 
 func (fc *Face) fitPrefix(s string, width float32) int {
-	end := 0
-	for i := range s {
-		if i > 0 && fc.Measure(s[:i]) > width {
-			break
+	end, first := 0, 0
+	fc.walk(s, toFixed(fc.size), func(i int, _ sfnt.GlyphIndex, x float32) bool {
+		if i == 0 {
+			return true
+		}
+		if first == 0 {
+			first = i
+		}
+		if x > width {
+			return false
 		}
 		end = i
+		return true
+	})
+	switch {
+	case end > 0:
+		return end
+	case first > 0:
+		return first
 	}
-	if end == 0 {
-		for i := range s {
-			if i > 0 {
-				return i
-			}
-		}
-		return len(s)
-	}
-	return end
+	return len(s)
 }
 
 func (fc *Face) WrapPre(s string, width float32) []string {

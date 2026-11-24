@@ -17,13 +17,27 @@ const subpixels = 4
 
 const maxCachedGlyphs = 2048
 
+const maxCachedWidths = 4096
+
 type Face struct {
-	font  *Font
-	size  float32
-	bold  float32
-	buf   sfnt.Buffer
-	cache map[glyphKey]*glyphMask
+	font    *Font
+	size    float32
+	bold    float32
+	buf     sfnt.Buffer
+	cache   map[glyphKey]*glyphMask
+	metrics Metrics
+	ascii   [128]sfnt.GlyphIndex
+	runes   map[rune]sfnt.GlyphIndex
+	advs    []advances
+	widths  map[string]float32
 }
+
+type advances struct {
+	ppem fixed.Int26_6
+	adv  []int32
+}
+
+const unknownAdvance = math.MinInt32
 
 type Metrics struct {
 	Ascent, Descent, LineHeight float32
@@ -44,16 +58,19 @@ type glyphMask struct {
 const boldStrength = 1.0 / 32
 
 func newFace(f *Font, size float32, bold bool) *Face {
-	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}}
+	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]sfnt.GlyphIndex{}, widths: map[string]float32{}}
 	if bold {
 		fc.bold = boldStrength
 	}
+	fc.metrics = fc.loadMetrics()
 	return fc
 }
 
 func (fc *Face) Size() float32 { return fc.size }
 
-func (fc *Face) Metrics() Metrics {
+func (fc *Face) Metrics() Metrics { return fc.metrics }
+
+func (fc *Face) loadMetrics() Metrics {
 	m, err := fc.font.sf.Metrics(&fc.buf, toFixed(fc.size), font.HintingNone)
 	if err != nil {
 		return Metrics{Ascent: fc.size * 0.8, Descent: fc.size * 0.2, LineHeight: fc.size * 1.2}
@@ -62,46 +79,104 @@ func (fc *Face) Metrics() Metrics {
 }
 
 func (fc *Face) Measure(s string) float32 {
-	return fc.walk(s, toFixed(fc.size), nil)
+	if w, ok := fc.widths[s]; ok {
+		return w
+	}
+	if len(fc.widths) >= maxCachedWidths {
+		clear(fc.widths)
+	}
+	w := fc.walk(s, toFixed(fc.size), nil)
+	fc.widths[s] = w
+	return w
 }
 
 func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) {
 	ppem := toFixed(fc.size * c.Scale)
 	x0, y := origin.X*c.Scale, int(math.Round(float64(origin.Y*c.Scale)))
-	fc.walk(s, ppem, func(idx sfnt.GlyphIndex, x float32) {
+	fc.walk(s, ppem, func(_ int, idx sfnt.GlyphIndex, x float32) bool {
 		gx := x0 + x
 		ix := float32(math.Floor(float64(gx)))
 		g := fc.glyph(idx, ppem, uint8((gx-ix)*subpixels))
 		if g != nil {
 			c.BlendMask(g.pix, g.w, g.h, g.w, int(ix)+g.dx, y+g.dy, col)
 		}
+		return true
 	})
 }
 
-func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(idx sfnt.GlyphIndex, x float32)) float32 {
+func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, idx sfnt.GlyphIndex, x float32) bool) float32 {
 	sf := fc.font.sf
+	advs := fc.advances(ppem)
 	extra := fixed.Int26_6(float32(ppem) * fc.bold)
 	var pen fixed.Int26_6
 	prev := sfnt.GlyphIndex(0)
-	for _, r := range s {
-		idx, err := sf.GlyphIndex(&fc.buf, r)
-		if err != nil || idx == 0 {
-			idx, _ = sf.GlyphIndex(&fc.buf, '?')
-		}
+	for i, r := range s {
+		idx := fc.index(r)
 		if prev != 0 {
 			if k, err := sf.Kern(&fc.buf, prev, idx, ppem, font.HintingNone); err == nil {
 				pen += k
 			}
 		}
-		if fn != nil {
-			fn(idx, fromFixed(pen))
+		if fn != nil && !fn(i, idx, fromFixed(pen)) {
+			break
 		}
-		if adv, err := sf.GlyphAdvance(&fc.buf, idx, ppem, font.HintingNone); err == nil {
-			pen += adv + extra
-		}
+		pen += fc.advance(advs, idx, ppem) + extra
 		prev = idx
 	}
 	return fromFixed(pen)
+}
+
+func (fc *Face) index(r rune) sfnt.GlyphIndex {
+	if r >= 0 && r < 128 {
+		if idx := fc.ascii[r]; idx != 0 {
+			return idx
+		}
+	} else if idx, ok := fc.runes[r]; ok {
+		return idx
+	}
+	sf := fc.font.sf
+	idx, err := sf.GlyphIndex(&fc.buf, r)
+	if err != nil || idx == 0 {
+		idx, _ = sf.GlyphIndex(&fc.buf, '?')
+	}
+	if r >= 0 && r < 128 {
+		fc.ascii[r] = idx
+	} else {
+		fc.runes[r] = idx
+	}
+	return idx
+}
+
+func (fc *Face) advances(ppem fixed.Int26_6) []int32 {
+	for _, a := range fc.advs {
+		if a.ppem == ppem {
+			return a.adv
+		}
+	}
+	adv := make([]int32, fc.font.sf.NumGlyphs())
+	for i := range adv {
+		adv[i] = unknownAdvance
+	}
+	if len(fc.advs) >= 4 {
+		fc.advs = fc.advs[1:]
+	}
+	fc.advs = append(fc.advs, advances{ppem: ppem, adv: adv})
+	return adv
+}
+
+func (fc *Face) advance(advs []int32, idx sfnt.GlyphIndex, ppem fixed.Int26_6) fixed.Int26_6 {
+	if int(idx) >= len(advs) {
+		return 0
+	}
+	if a := advs[idx]; a != unknownAdvance {
+		return fixed.Int26_6(a)
+	}
+	a, err := fc.font.sf.GlyphAdvance(&fc.buf, idx, ppem, font.HintingNone)
+	if err != nil {
+		a = 0
+	}
+	advs[idx] = int32(a)
+	return a
 }
 
 func (fc *Face) glyph(idx sfnt.GlyphIndex, ppem fixed.Int26_6, sub uint8) *glyphMask {

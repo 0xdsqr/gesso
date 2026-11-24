@@ -58,6 +58,13 @@ func BenchmarkMeasureShort(b *testing.B) {
 	}
 }
 
+func BenchmarkMeasureUncached(b *testing.B) {
+	fc := Fallback().Face(13)
+	for b.Loop() {
+		sinkFloat = fc.walk(paragraph, toFixed(fc.size), nil)
+	}
+}
+
 func BenchmarkMeasureParagraph(b *testing.B) {
 	fc := Fallback().Face(13)
 	for b.Loop() {
