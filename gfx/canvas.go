@@ -293,3 +293,72 @@ func abs(v float32) float32 {
 	}
 	return v
 }
+
+func (c *Canvas) FillShadow(r geom.Rect, radius, blur float32, col Color) {
+	c.FillShadowAround(r, radius, blur, col, geom.Rect{})
+}
+
+func (c *Canvas) FillShadowAround(r geom.Rect, radius, blur float32, col Color, hole geom.Rect) {
+	if col.A == 0 || r.Empty() {
+		return
+	}
+	if blur <= 0 {
+		c.FillRoundRect(r, radius, col)
+		return
+	}
+	hp := c.toPx(hole)
+	hx0, hy0 := int(math.Ceil(float64(hp.X))), int(math.Ceil(float64(hp.Y)))
+	hx1, hy1 := int(math.Floor(float64(hp.MaxX()))), int(math.Floor(float64(hp.MaxY())))
+	p := c.toPx(r)
+	radius = min(max(radius*c.Scale, 0), p.W/2, p.H/2)
+	blur *= c.Scale
+	s := blur / 2
+	x0 := max(int(math.Floor(float64(p.X-s))), c.clip.x0)
+	y0 := max(int(math.Floor(float64(p.Y-s))), c.clip.y0)
+	x1 := min(int(math.Ceil(float64(p.MaxX()+s))), c.clip.x1)
+	y1 := min(int(math.Ceil(float64(p.MaxY()+s))), c.clip.y1)
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	cx, cy := p.X+p.W/2, p.Y+p.H/2
+	hw, hh := p.W/2, p.H/2
+	for py := y0; py < y1; py++ {
+		fy := float32(py) + 0.5
+		dy := abs(fy - cy)
+		out := halfAt(dy, hw+s, hh+s, radius+s)
+		if out < 0 {
+			continue
+		}
+		in := halfAt(dy, hw-s, hh-s, max(radius-s, 0))
+		row := c.Pix[py*c.Stride:]
+		skip0, skip1 := 0, 0
+		if py >= hy0 && py < hy1 && hx1 > hx0 {
+			skip0, skip1 = hx0, hx1
+		}
+		if in >= 0 {
+			l0, l1, _, _ := band(cx, -1, in, x0, x1)
+			fill := func(a, b int) {
+				if b > a {
+					fillSpan(row[a*4:b*4], col, 1)
+				}
+			}
+			if skip1 > skip0 {
+				fill(l0, min(l1, skip0))
+				fill(max(l0, skip1), l1)
+			} else {
+				fill(l0, l1)
+			}
+		}
+		l0, l1, r0, r1 := band(cx, in, max(out, in), x0, x1)
+		for _, sp := range [2][2]int{{l0, l1}, {r0, r1}} {
+			for px := sp[0]; px < sp[1]; px++ {
+				if px >= skip0 && px < skip1 {
+					continue
+				}
+				d := sdRoundRect(float32(px)+0.5-cx, fy-cy, hw, hh, radius)
+				f := clamp01(0.5 - d/blur)
+				blendCov(row[px*4:px*4+4], col, f*f*(3-2*f))
+			}
+		}
+	}
+}

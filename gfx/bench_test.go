@@ -165,3 +165,23 @@ func BenchmarkFrameList(b *testing.B) {
 		c.PopClip()
 	}
 }
+
+func BenchmarkFillShadowMenu(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	r := geom.Rect{X: 300, Y: 200, W: 220, H: 280}
+	sh := Hex(0x000000).WithAlpha(0.4)
+	for b.Loop() {
+		c.FillShadow(r, 10, 24, sh)
+	}
+}
+
+func BenchmarkFillShadowMenuHole(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	r := geom.Rect{X: 300, Y: 200, W: 220, H: 280}
+	sh := Hex(0x000000).WithAlpha(0.4)
+	hole := r.Inset(geom.All(4))
+	r.Y += 4
+	for b.Loop() {
+		c.FillShadowAround(r, 10, 16, sh, hole)
+	}
+}
