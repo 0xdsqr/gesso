@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -142,6 +143,10 @@ func (w *Window) Invalidate() {
 	if w.open {
 		w.view.Send(sel("setNeedsDisplay:"), true)
 	}
+}
+
+func (w *Window) InvalidateAfter(d time.Duration) {
+	time.AfterFunc(d, func() { Post(w.Invalidate) })
 }
 
 func (w *Window) RequestFrame() {

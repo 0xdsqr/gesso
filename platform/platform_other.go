@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/0xdsqr/vellum/gfx"
 	"github.com/0xdsqr/vellum/input"
@@ -35,6 +36,7 @@ func OpenWindow(WindowOptions) *Window { return &Window{} }
 
 func (*Window) Invalidate()                   {}
 func (*Window) RequestFrame()                 {}
+func (*Window) InvalidateAfter(time.Duration) {}
 func (*Window) SetCursor(input.Cursor)        {}
 func (*Window) StartDrag() bool               { return false }
 func (*Window) TitleBarDoubleClick()          {}
