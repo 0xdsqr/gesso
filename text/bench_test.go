@@ -20,12 +20,6 @@ var (
 	sinkFont  *Font
 )
 
-func BenchmarkLoadSystemUI(b *testing.B) {
-	for b.Loop() {
-		sinkFont = SystemUI()
-	}
-}
-
 func BenchmarkParseFont(b *testing.B) {
 	for b.Loop() {
 		f, err := Parse(goregular.TTF, "Go Regular")
