@@ -11,15 +11,8 @@ import (
 	"github.com/0xdsqr/vellum/perf"
 	"github.com/0xdsqr/vellum/platform"
 	"github.com/0xdsqr/vellum/text"
+	"github.com/0xdsqr/vellum/theme"
 	"github.com/0xdsqr/vellum/ui"
-)
-
-var (
-	background = gfx.Hex(0x0b0b0c)
-	panel      = gfx.Hex(0x18181a)
-	foreground = gfx.Hex(0xededef)
-	muted      = gfx.Hex(0xa1a1a8)
-	accent     = gfx.Hex(0x8b6cf6)
 )
 
 func main() {
@@ -28,32 +21,42 @@ func main() {
 	flag.Parse()
 
 	font := text.SystemUI()
+	fonts := theme.Fonts{UI: font}
 	perf.Record("font")
-	title, body := font.Bold(28), font.Face(14)
+	title := font.Bold(28)
 	clicks := 0
 
-	var win *platform.Window
 	root := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
-		button := accent
+		t := cx.Theme()
+		button := t.Color.Accent
 		if cx.Hovered("button") {
-			button = gfx.Lerp(accent, foreground, 0.15)
+			button = t.Color.AccentHover
 		}
 		return ui.Col(
 			ui.Row().H(52).DragWindow(),
 			ui.Col(
-				ui.Label("Hello, vellum", title, foreground),
-				ui.Label(fmt.Sprintf("Clicked %d times", clicks), body, muted),
-				ui.Row(ui.Label("Click me", body, foreground)).Key("button").H(34).Pad(geom.Sym(0, 16)).Align(ui.Center).Radius(9).Bg(button).
+				ui.Label("Hello, vellum", title, t.Color.Text),
+				ui.Label(fmt.Sprintf("Clicked %d times", clicks), t.Type.Body, t.Color.TextMuted),
+				ui.Row(ui.Label("Click me", t.Type.Strong, t.Color.TextOnAccent)).Key("button").H(34).Pad(geom.Sym(0, t.Space.L)).Align(ui.Center).Radius(t.Radius.L).Bg(button).
 					OnClick(func() { clicks++ }),
-			).Gap(14).Align(ui.Center).Pad(geom.All(32)).Bg(panel).Radius(14),
+			).Gap(t.Space.M).Align(ui.Center).Pad(geom.All(t.Space.XXL)).Bg(t.Color.Surface).Radius(14).Border(1, t.Color.Border),
 			ui.Spacer(),
 		).Align(ui.Center).Gap(40)
 	})
+	root.SetTheme(theme.For(platform.SystemDark(), fonts))
 
+	var win *platform.Window
 	err := platform.Run(platform.Options{
 		Name: "Hello",
+		AppearanceChanged: func() {
+			t := theme.For(platform.SystemDark(), fonts)
+			root.SetTheme(t)
+			win.SetAppearance(t.Dark, t.Color.Window)
+			win.Invalidate()
+		},
 		Ready: func() {
 			first := true
+			t := root.Theme()
 			win = platform.OpenWindow(platform.WindowOptions{
 				Title:        "Hello",
 				Width:        640,
@@ -61,9 +64,10 @@ func main() {
 				MinWidth:     420,
 				MinHeight:    320,
 				TallTitleBar: true,
-				Background:   background,
+				Background:   t.Color.Window,
+				Light:        !t.Dark,
 				Draw: func(c *gfx.Canvas) {
-					c.Clear(background)
+					c.Clear(root.Theme().Color.Window)
 					root.Draw(c)
 					if first {
 						first = false
