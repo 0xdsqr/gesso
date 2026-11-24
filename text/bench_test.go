@@ -1,6 +1,7 @@
 package text
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -27,6 +28,26 @@ func BenchmarkParseFont(b *testing.B) {
 			b.Fatal(err)
 		}
 		sinkFont = f
+	}
+}
+
+func BenchmarkSystemUI(b *testing.B) {
+	for b.Loop() {
+		sinkFont = SystemUI()
+	}
+}
+
+func BenchmarkLoadClose(b *testing.B) {
+	path := SystemUI().Name()
+	if _, err := os.Stat(path); err != nil {
+		b.Skip("no system font file")
+	}
+	for b.Loop() {
+		f, err := Load(path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		_ = f.Close()
 	}
 }
 

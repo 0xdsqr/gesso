@@ -23,3 +23,5 @@ func mapFile(path string) ([]byte, error) {
 	}
 	return unix.Mmap(int(f.Fd()), 0, int(st.Size()), unix.PROT_READ, unix.MAP_SHARED)
 }
+
+func unmapFile(data []byte) error { return unix.Munmap(data) }

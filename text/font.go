@@ -3,6 +3,7 @@ package text
 import (
 	"fmt"
 	"os"
+	"sync"
 
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
@@ -10,9 +11,17 @@ import (
 )
 
 type Font struct {
-	sf    *sfnt.Font
-	name  string
-	faces map[faceKey]*Face
+	sf     *sfnt.Font
+	name   string
+	data   []byte
+	shared bool
+	mu     sync.Mutex
+	faces  map[faceKey]*Face
+}
+
+var shared struct {
+	sync.Mutex
+	fonts map[string]*Font
 }
 
 type faceKey struct {
@@ -43,37 +52,76 @@ func Load(path string) (*Font, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(data, path)
+	f, err := Parse(data, path)
+	if err != nil {
+		_ = unmapFile(data)
+		return nil, err
+	}
+	f.data = data
+	return f, nil
+}
+
+func (f *Font) Close() error {
+	if f.shared || f.data == nil {
+		return nil
+	}
+	data := f.data
+	f.mu.Lock()
+	f.data, f.sf = nil, nil
+	clear(f.faces)
+	f.mu.Unlock()
+	return unmapFile(data)
 }
 
 func Fallback() *Font {
-	f, err := Parse(goregular.TTF, "goregular")
-	if err != nil {
-		panic(err)
-	}
-	return f
+	return sharedFont("goregular", func() *Font { return mustParse(goregular.TTF, "goregular") })
 }
 
 func FallbackMono() *Font {
-	f, err := Parse(gomono.TTF, "gomono")
+	return sharedFont("gomono", func() *Font { return mustParse(gomono.TTF, "gomono") })
+}
+
+func SystemUI() *Font {
+	override := os.Getenv("VELLUM_FONT")
+	return sharedFont("ui:"+override, func() *Font {
+		if f := first(override, systemUIPaths); f != nil {
+			return f
+		}
+		return mustParse(goregular.TTF, "goregular")
+	})
+}
+
+func SystemMono() *Font {
+	override := os.Getenv("VELLUM_MONO_FONT")
+	return sharedFont("mono:"+override, func() *Font {
+		if f := first(override, systemMonoPaths); f != nil {
+			return f
+		}
+		return mustParse(gomono.TTF, "gomono")
+	})
+}
+
+func sharedFont(key string, load func() *Font) *Font {
+	shared.Lock()
+	defer shared.Unlock()
+	if f, ok := shared.fonts[key]; ok {
+		return f
+	}
+	f := load()
+	f.shared = true
+	if shared.fonts == nil {
+		shared.fonts = map[string]*Font{}
+	}
+	shared.fonts[key] = f
+	return f
+}
+
+func mustParse(data []byte, name string) *Font {
+	f, err := Parse(data, name)
 	if err != nil {
 		panic(err)
 	}
 	return f
-}
-
-func SystemUI() *Font {
-	if f := first(os.Getenv("VELLUM_FONT"), systemUIPaths); f != nil {
-		return f
-	}
-	return Fallback()
-}
-
-func SystemMono() *Font {
-	if f := first(os.Getenv("VELLUM_MONO_FONT"), systemMonoPaths); f != nil {
-		return f
-	}
-	return FallbackMono()
 }
 
 func first(override string, paths []string) *Font {
@@ -95,6 +143,8 @@ func (f *Font) Face(size float32) *Face { return f.face(faceKey{size, false}) }
 func (f *Font) Bold(size float32) *Face { return f.face(faceKey{size, true}) }
 
 func (f *Font) face(k faceKey) *Face {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if fc, ok := f.faces[k]; ok {
 		return fc
 	}
