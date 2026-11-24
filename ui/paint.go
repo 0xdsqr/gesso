@@ -10,8 +10,21 @@ import (
 const ellipsis = "…"
 
 func (n *Node) Paint(c *gfx.Canvas) {
-	if n.frame.Empty() || n.frame.Intersect(c.ClipRect()).Empty() {
+	vis := n.frame
+	if n.ext != nil && n.ext.shadow.A > 0 {
+		vis = vis.Inset(geom.All(-n.ext.shadowBlur - abs(n.ext.shadowY)))
+	}
+	if n.frame.Empty() || vis.Intersect(c.ClipRect()).Empty() {
 		return
+	}
+	if n.ext != nil && n.ext.shadow.A > 0 {
+		f := n.frame
+		f.Y += n.ext.shadowY
+		var hole geom.Rect
+		if n.bg.A == 255 {
+			hole = n.frame.Inset(geom.All(n.radius*0.3 + 1))
+		}
+		c.FillShadowAround(f, n.radius, n.ext.shadowBlur, n.ext.shadow, hole)
 	}
 	if n.bg.A > 0 {
 		c.FillRoundRect(n.frame, n.radius, n.bg)
@@ -68,3 +81,10 @@ func (n *Node) paintText(c *gfx.Canvas) {
 }
 
 func splitLines(s string) []string { return strings.Split(s, "\n") }
+
+func abs(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

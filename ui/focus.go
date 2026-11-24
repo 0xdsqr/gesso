@@ -31,10 +31,22 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 	}
 	r.path = r.path[:0]
 	if r.focus != "" {
-		r.path = r.tree.pathTo(r.focus, r.path)
+		for i := len(r.layers) - 1; i >= 0 && len(r.path) == 0; i-- {
+			r.path = r.layers[i].node.pathTo(r.focus, r.path)
+		}
+		if len(r.path) == 0 {
+			r.path = r.tree.pathTo(r.focus, r.path)
+		}
 	}
 	if len(r.path) == 0 {
-		r.path = append(r.path, r.tree)
+		root := r.tree
+		for i := len(r.layers) - 1; i >= 0; i-- {
+			if !r.layers[i].passive {
+				root = r.layers[i].node
+				break
+			}
+		}
+		r.path = append(r.path, root)
 	}
 	for i := len(r.path) - 1; i >= 0; i-- {
 		e := r.path[i].ext
@@ -55,6 +67,8 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 	case ev.Key == input.KeyTab && ev.Mods&^input.Shift == 0:
 		r.moveFocus(ev.Mods&input.Shift != 0)
 		return true, true
+	case ev.Key == input.KeyEscape && ev.Mods == 0 && r.dismissTop():
+		return true, true
 	case ev.Key == input.KeyEscape && ev.Mods == 0 && r.focus != "":
 		r.Blur()
 		return true, true
@@ -68,7 +82,14 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 }
 
 func (r *Root) moveFocus(back bool) {
-	r.keys = r.tree.focusables(r.keys[:0])
+	scope := r.tree
+	for i := len(r.layers) - 1; i >= 0; i-- {
+		if l := r.layers[i]; !l.passive && (l.dismiss != nil || l.modal) {
+			scope = l.node
+			break
+		}
+	}
+	r.keys = scope.focusables(r.keys[:0])
 	keys := r.keys
 	if len(keys) == 0 {
 		return
@@ -93,12 +114,12 @@ func (r *Root) moveFocus(back bool) {
 	r.setFocus(keys[at], true)
 }
 
-func (r *Root) paintFocus(c *gfx.Canvas) {
+func (r *Root) paintFocus(c *gfx.Canvas, root *Node) {
 	if !r.focusVisible || r.focus == "" {
 		return
 	}
-	n, clip, ok := r.tree.findClipped(r.focus, geom.Rect{W: r.size.W, H: r.size.H})
-	if !ok {
+	n, clip, ok := root.findClipped(r.focus, geom.Rect{W: r.size.W, H: r.size.H})
+	if !ok || !n.focus {
 		return
 	}
 	t := r.Theme()

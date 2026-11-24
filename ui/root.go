@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"github.com/0xdsqr/vellum/geom"
 	"github.com/0xdsqr/vellum/gfx"
 	"github.com/0xdsqr/vellum/input"
@@ -17,6 +19,7 @@ type Root struct {
 	pointer    geom.Point
 	hasPointer bool
 	hover      string
+	hoverAt    time.Time
 	press      string
 	cursor     input.Cursor
 	scroll     scrollOffsets
@@ -33,6 +36,12 @@ type Root struct {
 	anims     map[string]*animEntry
 	animGen   uint32
 	animating bool
+
+	reqs     []overlayReq
+	layers   []layer
+	open     map[string]bool
+	tipWaker string
+	states   map[string]*stateEntry
 }
 
 type Ctx struct{ r *Root }
@@ -67,11 +76,11 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	r.build()
 
 	if r.hasPointer {
-		if n := r.tree.hit(r.pointer); keyOf(n) != r.hover {
-			r.hover = keyOf(n)
+		if n := r.hit(r.pointer); keyOf(n) != r.hover {
+			r.setHover(n)
 			r.build()
 		}
-		r.cursor = cursorOf(r.tree.hit(r.pointer))
+		r.cursor = cursorOf(r.hit(r.pointer))
 	}
 	if r.reveal != "" {
 		if r.revealNow(r.reveal) {
@@ -80,8 +89,16 @@ func (r *Root) Draw(c *gfx.Canvas) {
 		r.reveal = ""
 	}
 	r.tree.Paint(c)
-	r.paintFocus(c)
+	r.paintFocus(c, r.tree)
+	for _, l := range r.layers {
+		if l.modal {
+			c.FillRect(geom.Rect{W: r.size.W, H: r.size.H}, r.Theme().Color.Scrim)
+		}
+		l.node.Paint(c)
+		r.paintFocus(c, l.node)
+	}
 	r.pruneAnims()
+	r.pruneStates()
 	if r.animating && r.host != nil {
 		r.host.RequestFrame()
 	}
@@ -131,34 +148,49 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	case input.MouseMove:
 		r.pointer, r.hasPointer = ev.Pos, true
 		if r.dragKey != "" {
-			if n := r.tree.Find(r.dragKey); n != nil && n.ext != nil && n.ext.onDrag != nil {
+			if n := r.find(r.dragKey); n != nil && n.ext != nil && n.ext.onDrag != nil {
 				n.ext.onDrag(ev.Pos, n.frame)
 				return true, true
 			}
 		}
-		return true, r.setHover(r.tree.hit(ev.Pos))
+		return true, r.setHover(r.hit(ev.Pos))
 	case input.MouseLeave:
 		r.hasPointer = false
 		r.cursor = input.CursorDefault
 		return true, r.setHover(nil)
 	case input.MouseDown:
+		r.pointer, r.hasPointer = ev.Pos, true
+		dismissed := false
+		if r.target(ev.Pos) == nil {
+			dismissed = r.dismissTop()
+			if ev.Button == input.ButtonLeft {
+				return dismissed, dismissed
+			}
+		}
+		if ev.Button == input.ButtonRight {
+			if n := r.top(ev.Pos).contextAt(ev.Pos); n != nil {
+				n.ext.onContext(ev.Pos)
+				return true, true
+			}
+			return dismissed, dismissed
+		}
 		if ev.Button != input.ButtonLeft {
 			return false, false
 		}
-		r.pointer, r.hasPointer = ev.Pos, true
-		hit := r.tree.hit(ev.Pos)
+		hit := r.hit(ev.Pos)
 		r.press = keyOf(hit)
+		r.hoverAt = time.Now()
 		if hit != nil && hit.ext != nil && hit.ext.onDrag != nil {
 			r.dragKey = hit.key
 			hit.ext.onDrag(ev.Pos, hit.frame)
 		}
-		changed := r.setFocus(keyOf(r.tree.focusAt(ev.Pos)), false)
-		return r.press != "", r.press != "" || changed
+		changed := r.setFocus(keyOf(r.top(ev.Pos).focusAt(ev.Pos)), false)
+		return r.press != "" || changed, r.press != "" || changed
 	case input.MouseUp:
 		if ev.Button != input.ButtonLeft || r.press == "" {
 			return false, false
 		}
-		n := r.tree.hit(ev.Pos)
+		n := r.hit(ev.Pos)
 		pressed := r.press
 		r.press = ""
 		dragged := r.dragKey != ""
@@ -174,7 +206,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	case input.KeyDown:
 		return r.key(ev)
 	case input.Scroll:
-		n := r.tree.scrollAt(ev.Pos)
+		n := r.top(ev.Pos).scrollAt(ev.Pos)
 		if n == nil {
 			return false, false
 		}
@@ -187,7 +219,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 }
 
 func (r *Root) WindowDragAt(p geom.Point) bool {
-	if r.tree == nil || r.tree.hit(p) != nil {
+	if r.tree == nil || r.hit(p) != nil || r.top(p) != r.tree {
 		return false
 	}
 	return r.tree.dragAt(p)
@@ -202,9 +234,11 @@ func (r *Root) ScrollOffset(key string) float32 { return r.scroll[key] }
 func (r *Root) SetScrollOffset(key string, off float32) { r.scroll[key] = off }
 
 func (r *Root) build() {
+	r.reqs = r.reqs[:0]
 	r.tree = r.view(&r.cx)
 	r.tree.forget()
 	r.tree.place(geom.Rect{W: r.size.W, H: r.size.H}, r.scroll)
+	r.placeLayers()
 }
 
 func (r *Root) setHover(n *Node) bool {
@@ -214,6 +248,7 @@ func (r *Root) setHover(n *Node) bool {
 		return false
 	}
 	r.hover = k
+	r.hoverAt = time.Now()
 	return true
 }
 
@@ -227,7 +262,7 @@ func (n *Node) hit(p geom.Point) *Node {
 			return h
 		}
 	}
-	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && n.ext.onDrag != nil) {
+	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDrag != nil || n.ext.tooltip != "")) {
 		return n
 	}
 	return nil
@@ -264,6 +299,22 @@ func (n *Node) scrollAt(p geom.Point) *Node {
 	return nil
 }
 
+func (n *Node) contextAt(p geom.Point) *Node {
+	inside := n.frame.Contains(p)
+	if n.clip && !inside {
+		return nil
+	}
+	for i := len(n.children) - 1; i >= 0; i-- {
+		if c := n.children[i].contextAt(p); c != nil {
+			return c
+		}
+	}
+	if inside && n.ext != nil && n.ext.onContext != nil {
+		return n
+	}
+	return nil
+}
+
 func keyOf(n *Node) string {
 	if n == nil {
 		return ""
@@ -284,6 +335,10 @@ type Host interface {
 	SetCursor(input.Cursor)
 	StartDrag() bool
 	TitleBarDoubleClick()
+}
+
+type waker interface {
+	InvalidateAfter(d time.Duration)
 }
 
 func (r *Root) SetHost(h Host) { r.host = h }

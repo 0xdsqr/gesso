@@ -126,10 +126,15 @@ func (n *Node) OnClick(fn func()) *Node {
 }
 
 type nodeExt struct {
-	onDouble  func()
-	onDrag    func(p geom.Point, frame geom.Rect)
-	onKey     func(input.Event) bool
-	shortcuts []shortcut
+	onContext  func(p geom.Point)
+	tooltip    string
+	shadow     gfx.Color
+	shadowBlur float32
+	shadowY    float32
+	onDouble   func()
+	onDrag     func(p geom.Point, frame geom.Rect)
+	onKey      func(input.Event) bool
+	shortcuts  []shortcut
 }
 
 type shortcut struct {
