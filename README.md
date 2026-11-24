@@ -2,7 +2,7 @@
 
 vellum is a small, fast UI toolkit for Go. It draws every pixel itself on the CPU, talks to macOS through AppKit without cgo, and keeps a whole app inside one Go binary that opens its first frame in about 130 ms.
 
-![A vellum window with a card and a list](docs/vellum.png)
+![A minimal chat app drawn with vellum: a sidebar of threads, messages, a code block and a composer](docs/vellum.png)
 
 ## Features
 
