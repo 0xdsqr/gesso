@@ -1,0 +1,107 @@
+package text
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/vellum/gfx"
+	"golang.org/x/image/font/gofont/goregular"
+)
+
+const (
+	short     = "Cache rendered glyph masks per face"
+	paragraph = "Rasterizing glyphs dominates frame time when lists scroll. This caches each face's glyph masks keyed by glyph, size and subpixel offset, so a repeated string costs a lookup per glyph. Masks are bounded per face and dropped when full; four horizontal subpixel positions keep text crisp without blurring, and nothing changes in the output."
+)
+
+var (
+	sinkFloat float32
+	sinkLines []string
+	sinkFont  *Font
+)
+
+func BenchmarkLoadSystemUI(b *testing.B) {
+	for b.Loop() {
+		sinkFont = SystemUI()
+	}
+}
+
+func BenchmarkParseFont(b *testing.B) {
+	for b.Loop() {
+		f, err := Parse(goregular.TTF, "Go Regular")
+		if err != nil {
+			b.Fatal(err)
+		}
+		sinkFont = f
+	}
+}
+
+func BenchmarkMeasureShort(b *testing.B) {
+	fc := Fallback().Face(13)
+	for b.Loop() {
+		sinkFloat = fc.Measure(short)
+	}
+}
+
+func BenchmarkMeasureParagraph(b *testing.B) {
+	fc := Fallback().Face(13)
+	for b.Loop() {
+		sinkFloat = fc.Measure(paragraph)
+	}
+}
+
+func BenchmarkDrawShortWarm(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	fc := Fallback().Face(13)
+	fc.Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
+	for b.Loop() {
+		fc.Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
+	}
+}
+
+func BenchmarkDrawShortCold(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	for b.Loop() {
+		f, _ := Parse(goregular.TTF, "Go Regular")
+		f.Face(13).Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
+	}
+}
+
+func BenchmarkDrawBoldWarm(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	fc := Fallback().Bold(13)
+	fc.Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
+	for b.Loop() {
+		fc.Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
+	}
+}
+
+func BenchmarkDrawListWarm(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	title, meta := Fallback().Face(13), Fallback().Face(11)
+	for i := range 14 {
+		title.Draw(c, short, geom.Point{X: 260, Y: float32(80 + i*56)}, gfx.Hex(0xededef))
+		meta.Draw(c, "acme/render #482 · mira", geom.Point{X: 260, Y: float32(98 + i*56)}, gfx.Hex(0xa1a1a8))
+	}
+	for b.Loop() {
+		for i := range 14 {
+			title.Draw(c, short, geom.Point{X: 260, Y: float32(80 + i*56)}, gfx.Hex(0xededef))
+			meta.Draw(c, "acme/render #482 · mira", geom.Point{X: 260, Y: float32(98 + i*56)}, gfx.Hex(0xa1a1a8))
+		}
+	}
+}
+
+func BenchmarkWrapParagraph(b *testing.B) {
+	fc := Fallback().Face(13)
+	for b.Loop() {
+		sinkLines = fc.Wrap(paragraph, 360)
+	}
+}
+
+func BenchmarkWrapPreLog(b *testing.B) {
+	fc := FallbackMono().Face(11.5)
+	log := strings.Repeat("FAIL    acme/render/text    0.188s --- FAIL: TestFallbackGlyphs (0.03s) glyph missing from fallback mask cache\n", 40)
+	for b.Loop() {
+		sinkLines = fc.WrapPre(log, 520)
+	}
+}
