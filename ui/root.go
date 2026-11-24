@@ -26,6 +26,13 @@ type Root struct {
 	focusVisible bool
 	path         []*Node
 	keys         []string
+
+	host      Host
+	clip      Clipboard
+	dragKey   string
+	anims     map[string]*animEntry
+	animGen   uint32
+	animating bool
 }
 
 type Ctx struct{ r *Root }
@@ -55,6 +62,8 @@ func NewRoot(view func(*Ctx) *Node) *Root {
 
 func (r *Root) Draw(c *gfx.Canvas) {
 	r.size = c.Size()
+	r.animGen++
+	r.animating = false
 	r.build()
 
 	if r.hasPointer {
@@ -72,6 +81,10 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	}
 	r.tree.Paint(c)
 	r.paintFocus(c)
+	r.pruneAnims()
+	if r.animating && r.host != nil {
+		r.host.RequestFrame()
+	}
 }
 
 func (r *Root) Reveal(key string) { r.reveal = key }
@@ -117,6 +130,12 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	switch ev.Kind {
 	case input.MouseMove:
 		r.pointer, r.hasPointer = ev.Pos, true
+		if r.dragKey != "" {
+			if n := r.tree.Find(r.dragKey); n != nil && n.ext != nil && n.ext.onDrag != nil {
+				n.ext.onDrag(ev.Pos, n.frame)
+				return true, true
+			}
+		}
 		return true, r.setHover(r.tree.hit(ev.Pos))
 	case input.MouseLeave:
 		r.hasPointer = false
@@ -127,7 +146,12 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 			return false, false
 		}
 		r.pointer, r.hasPointer = ev.Pos, true
-		r.press = keyOf(r.tree.hit(ev.Pos))
+		hit := r.tree.hit(ev.Pos)
+		r.press = keyOf(hit)
+		if hit != nil && hit.ext != nil && hit.ext.onDrag != nil {
+			r.dragKey = hit.key
+			hit.ext.onDrag(ev.Pos, hit.frame)
+		}
 		changed := r.setFocus(keyOf(r.tree.focusAt(ev.Pos)), false)
 		return r.press != "", r.press != "" || changed
 	case input.MouseUp:
@@ -137,10 +161,12 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		n := r.tree.hit(ev.Pos)
 		pressed := r.press
 		r.press = ""
-		if n != nil && n.key == pressed {
+		dragged := r.dragKey != ""
+		r.dragKey = ""
+		if n != nil && n.key == pressed && !dragged {
 			if ev.Clicks == 2 && n.ext != nil && n.ext.onDouble != nil {
 				n.ext.onDouble()
-			} else {
+			} else if n.onClick != nil {
 				n.onClick()
 			}
 		}
@@ -201,7 +227,7 @@ func (n *Node) hit(p geom.Point) *Node {
 			return h
 		}
 	}
-	if inside && n.onClick != nil && n.key != "" {
+	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && n.ext.onDrag != nil) {
 		return n
 	}
 	return nil
@@ -260,7 +286,14 @@ type Host interface {
 	TitleBarDoubleClick()
 }
 
+func (r *Root) SetHost(h Host) { r.host = h }
+
+func (r *Root) SetClipboard(cb Clipboard) { r.clip = cb }
+
+func (cx *Ctx) Clipboard() Clipboard { return cx.r.clip }
+
 func (r *Root) Dispatch(ev input.Event, h Host) bool {
+	r.host = h
 	handled, redraw := r.Handle(ev)
 	if !handled && ev.Kind == input.MouseDown && ev.Button == input.ButtonLeft && r.WindowDragAt(ev.Pos) {
 		if ev.Clicks == 2 {

@@ -127,6 +127,7 @@ func (n *Node) OnClick(fn func()) *Node {
 
 type nodeExt struct {
 	onDouble  func()
+	onDrag    func(p geom.Point, frame geom.Rect)
 	onKey     func(input.Event) bool
 	shortcuts []shortcut
 }
@@ -145,6 +146,14 @@ func (n *Node) extra() *nodeExt {
 }
 
 func (n *Node) OnDoubleClick(fn func()) *Node { n.extra().onDouble = fn; return n }
+
+func (n *Node) OnDrag(fn func(p geom.Point, frame geom.Rect)) *Node {
+	n.extra().onDrag = fn
+	if n.cursor == input.CursorDefault {
+		n.cursor = input.CursorPointer
+	}
+	return n
+}
 
 func (n *Node) Focusable() *Node { n.focus = true; return n }
 
