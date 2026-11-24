@@ -37,6 +37,7 @@
         { pkgs, ... }:
         {
           benchstat = pkgs.callPackage ./nix/benchstat.nix { };
+          vellum = pkgs.callPackage ./nix/go.nix { };
         }
       );
 
@@ -69,7 +70,7 @@
         { pkgs, system }:
         {
           formatting = (treefmtFor pkgs).config.build.check self;
-          inherit (self.packages.${system}) benchstat;
+          inherit (self.packages.${system}) benchstat vellum;
         }
       );
     };
