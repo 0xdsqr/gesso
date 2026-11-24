@@ -11,6 +11,15 @@ buildGoModule {
   };
 
   vendorHash = "sha256-KStge0dgkhiH3VyG97CYMGRbLj6mBBzGcFgUvfU0vTw=";
+  subPackages = [
+    "cmd/launchbench"
+    "examples/hello"
+    "examples/rows"
+  ];
+  ldflags = [
+    "-s"
+    "-w"
+  ];
   env = {
     CGO_ENABLED = "0";
     GOTOOLCHAIN = "local";

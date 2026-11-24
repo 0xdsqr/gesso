@@ -16,20 +16,22 @@
       treefmt-nix,
     }:
     let
-      systems = [
-        "aarch64-darwin"
+      darwinSystems = [ "aarch64-darwin" ];
+      systems = darwinSystems ++ [
         "aarch64-linux"
         "x86_64-linux"
       ];
-      forAllSystems =
-        f:
-        nixpkgs.lib.genAttrs systems (
+      eachSystem =
+        list: f:
+        nixpkgs.lib.genAttrs list (
           system:
           f {
             inherit system;
             pkgs = nixpkgs.legacyPackages.${system};
           }
         );
+      forAllSystems = eachSystem systems;
+      forDarwin = eachSystem darwinSystems;
       treefmtFor = pkgs: treefmt-nix.lib.evalModule pkgs ./nix/treefmt.nix;
     in
     {
@@ -41,18 +43,45 @@
         }
       );
 
-      apps = forAllSystems (
-        { pkgs, system }:
-        {
-          bench = {
-            type = "app";
-            program = pkgs.lib.getExe (
-              pkgs.callPackage ./nix/bench.nix { inherit (self.packages.${system}) benchstat; }
-            );
-            meta.description = "Run the benchmarks and compare them with bench/baseline.txt";
-          };
-        }
-      );
+      apps =
+        nixpkgs.lib.recursiveUpdate
+          (forAllSystems (
+            { pkgs, system }:
+            {
+              bench = {
+                type = "app";
+                program = pkgs.lib.getExe (
+                  pkgs.callPackage ./nix/bench.nix { inherit (self.packages.${system}) benchstat; }
+                );
+                meta.description = "Run the benchmarks and compare them with bench/baseline.txt";
+              };
+            }
+          ))
+          (
+            forDarwin (
+              { pkgs, system }:
+              let
+                bin = "${self.packages.${system}.vellum}/bin";
+              in
+              {
+                hello = {
+                  type = "app";
+                  program = "${bin}/hello";
+                  meta.description = "Run the hello example";
+                };
+                rows = {
+                  type = "app";
+                  program = "${bin}/rows";
+                  meta.description = "Run the 1,000-row list example";
+                };
+                launchbench = {
+                  type = "app";
+                  program = "${pkgs.writeShellScript "launchbench" ''exec ${bin}/launchbench -bin "''${LAUNCH_BIN:-${bin}/hello}" "$@"''}";
+                  meta.description = "Measure launch to first frame of an example (LAUNCH_BIN picks another)";
+                };
+              }
+            )
+          );
 
       devShells = forAllSystems (
         { pkgs, system }:
