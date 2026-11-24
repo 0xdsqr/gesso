@@ -4,13 +4,15 @@ import (
 	"github.com/0xdsqr/vellum/geom"
 	"github.com/0xdsqr/vellum/gfx"
 	"github.com/0xdsqr/vellum/input"
+	"github.com/0xdsqr/vellum/theme"
 )
 
 type Root struct {
-	view func(*Ctx) *Node
-	cx   Ctx
-	tree *Node
-	size geom.Size
+	view  func(*Ctx) *Node
+	cx    Ctx
+	theme *theme.Theme
+	tree  *Node
+	size  geom.Size
 
 	pointer    geom.Point
 	hasPointer bool
@@ -28,6 +30,17 @@ func (cx *Ctx) Hovered(key string) bool { return key != "" && cx.r.hover == key 
 func (cx *Ctx) Pressed(key string) bool { return key != "" && cx.r.press == key }
 
 func (cx *Ctx) Size() geom.Size { return cx.r.size }
+
+func (cx *Ctx) Theme() *theme.Theme {
+	if cx.r.theme == nil {
+		cx.r.theme = theme.Dark(theme.Fallback())
+	}
+	return cx.r.theme
+}
+
+func (r *Root) SetTheme(t *theme.Theme) { r.theme = t }
+
+func (r *Root) Theme() *theme.Theme { return r.cx.Theme() }
 
 func NewRoot(view func(*Ctx) *Node) *Root {
 	r := &Root{view: view, scroll: scrollOffsets{}}
