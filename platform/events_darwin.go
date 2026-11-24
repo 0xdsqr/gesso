@@ -1,0 +1,156 @@
+package platform
+
+import (
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/ebitengine/purego/objc"
+
+	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/vellum/input"
+)
+
+const (
+	nsModShift   = 1 << 17
+	nsModControl = 1 << 18
+	nsModOption  = 1 << 19
+	nsModCommand = 1 << 20
+
+	lineScroll = 16
+)
+
+var namedKeys = map[uint16]input.Key{
+	36:  input.KeyEnter,
+	76:  input.KeyEnter,
+	53:  input.KeyEscape,
+	48:  input.KeyTab,
+	51:  input.KeyBackspace,
+	117: input.KeyDelete,
+	126: input.KeyArrowUp,
+	125: input.KeyArrowDown,
+	123: input.KeyArrowLeft,
+	124: input.KeyArrowRight,
+	115: input.KeyHome,
+	119: input.KeyEnd,
+	116: input.KeyPageUp,
+	121: input.KeyPageDown,
+	49:  input.KeySpace,
+}
+
+func (w *Window) dispatch(native objc.ID, ev input.Event) bool {
+	if w.opts.Event == nil || ev.Kind == 0 {
+		return false
+	}
+	w.event = native
+	defer func() { w.event = 0 }()
+	return w.opts.Event(ev)
+}
+
+func nsModifierMask(m input.Modifiers) uint {
+	var f uint
+	if m&input.Shift != 0 {
+		f |= nsModShift
+	}
+	if m&input.Control != 0 {
+		f |= nsModControl
+	}
+	if m&input.Option != 0 {
+		f |= nsModOption
+	}
+	if m&input.Command != 0 {
+		f |= nsModCommand
+	}
+	return f
+}
+
+func viewPoint(view, ev objc.ID) geom.Point {
+	p := objc.Send[nsPoint](ev, sel("locationInWindow"))
+	p = objc.Send[nsPoint](view, sel("convertPoint:fromView:"), p, objc.ID(0))
+	b := objc.Send[nsRect](view, sel("bounds"))
+	return geom.Point{X: float32(p.X), Y: float32(b.Size.H - p.Y)}
+}
+
+func modifiers(ev objc.ID) input.Modifiers {
+	f := objc.Send[uint](ev, sel("modifierFlags"))
+	var m input.Modifiers
+	if f&nsModShift != 0 {
+		m |= input.Shift
+	}
+	if f&nsModControl != 0 {
+		m |= input.Control
+	}
+	if f&nsModOption != 0 {
+		m |= input.Option
+	}
+	if f&nsModCommand != 0 {
+		m |= input.Command
+	}
+	return m
+}
+
+func mouseEvent(view, ev objc.ID, kind input.Kind, b input.Button) input.Event {
+	e := input.Event{Kind: kind, Pos: viewPoint(view, ev), Button: b, Mods: modifiers(ev)}
+	if kind != input.MouseMove {
+		e.Clicks = int(objc.Send[int](ev, sel("clickCount")))
+	}
+	return e
+}
+
+func scrollEvent(view, ev objc.ID) input.Event {
+	dx := objc.Send[float64](ev, sel("scrollingDeltaX"))
+	dy := objc.Send[float64](ev, sel("scrollingDeltaY"))
+	if !objc.Send[bool](ev, sel("hasPreciseScrollingDeltas")) {
+		dx, dy = dx*lineScroll, dy*lineScroll
+	}
+	return input.Event{
+		Kind:  input.Scroll,
+		Pos:   viewPoint(view, ev),
+		Delta: geom.Point{X: float32(dx), Y: float32(dy)},
+		Mods:  modifiers(ev),
+	}
+}
+
+func keyEvent(ev objc.ID) input.Event {
+	e := input.Event{
+		Kind:   input.KeyDown,
+		Mods:   modifiers(ev),
+		Repeat: objc.Send[bool](ev, sel("isARepeat")),
+	}
+	if e.Mods&(input.Command|input.Control) == 0 {
+		e.Text = printable(goString(ev.Send(sel("characters"))))
+	}
+	if k, ok := namedKeys[objc.Send[uint16](ev, sel("keyCode"))]; ok {
+		e.Key = k
+		if k != input.KeySpace {
+			e.Text = ""
+		}
+		return e
+	}
+	r, _ := utf8.DecodeRuneInString(goString(ev.Send(sel("charactersIgnoringModifiers"))))
+	if r == utf8.RuneError || r < 0x20 || (r >= 0xF700 && r <= 0xF8FF) {
+		return input.Event{}
+	}
+	e.Key = input.Key(unicode.ToLower(r))
+	return e
+}
+
+func printable(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f && (r < 0xF700 || r > 0xF8FF) {
+			out = append(out, r)
+		}
+	}
+	return string(out)
+}
+
+func nsCursor(c input.Cursor) objc.ID {
+	switch c {
+	case input.CursorPointer:
+		return class("NSCursor").Send(sel("pointingHandCursor"))
+	case input.CursorText:
+		return class("NSCursor").Send(sel("IBeamCursor"))
+	default:
+		return class("NSCursor").Send(sel("arrowCursor"))
+	}
+}
