@@ -1,0 +1,85 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/vellum/gfx"
+)
+
+const ellipsis = "…"
+
+func (n *Node) Paint(c *gfx.Canvas) {
+	if n.frame.Empty() || n.frame.Intersect(c.ClipRect()).Empty() {
+		return
+	}
+	if n.bg.A > 0 {
+		c.FillRoundRect(n.frame, n.radius, n.bg)
+	}
+	if n.draw != nil {
+		n.draw(c, n.frame)
+	}
+	switch {
+	case n.face != nil && n.wrap && n.label != "":
+		n.paintText(c)
+	case n.face != nil && n.label != "":
+		n.paintLabel(c)
+	}
+	if n.clip {
+		c.PushClip(n.frame)
+	}
+	for _, ch := range n.children {
+		ch.Paint(c)
+	}
+	if n.clip {
+		c.PopClip()
+	}
+	if n.borderW > 0 && n.border.A > 0 {
+		c.StrokeRoundRect(n.frame, n.radius, n.borderW, n.border)
+	}
+}
+
+func (n *Node) paintLabel(c *gfx.Canvas) {
+	box := n.frame.Inset(n.pad)
+	s := fit(n, box.W)
+	m := n.face.Metrics()
+	baseline := box.Y + (box.H-m.LineHeight)/2 + m.Ascent
+	c.PushClip(box)
+	n.face.Draw(c, s, geom.Point{X: box.X, Y: baseline}, n.fg)
+	c.PopClip()
+}
+
+func (n *Node) paintText(c *gfx.Canvas) {
+	box := n.frame.Inset(n.pad)
+	m := n.face.Metrics()
+	lh := n.lineHeight()
+	clip := c.ClipRect()
+	y := box.Y + (lh-m.LineHeight)/2 + m.Ascent
+	for _, l := range n.lines(box.W) {
+		if y+m.Descent >= clip.Y && y-m.Ascent <= clip.MaxY() && l != "" {
+			x := box.X
+			if n.center {
+				x += (box.W - n.face.Measure(l)) / 2
+			}
+			n.face.Draw(c, l, geom.Point{X: x, Y: y}, n.fg)
+		}
+		y += lh
+	}
+}
+
+func splitLines(s string) []string { return strings.Split(s, "\n") }
+
+func fit(n *Node, w float32) string {
+	if n.face.Measure(n.label) <= w {
+		return n.label
+	}
+	r := []rune(n.label)
+	for len(r) > 0 {
+		r = r[:len(r)-1]
+		s := string(r) + ellipsis
+		if n.face.Measure(s) <= w {
+			return s
+		}
+	}
+	return ""
+}

@@ -1,0 +1,144 @@
+package ui
+
+import (
+	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/vellum/gfx"
+	"github.com/0xdsqr/vellum/input"
+	"github.com/0xdsqr/vellum/text"
+)
+
+type Axis uint8
+
+const (
+	Vertical Axis = iota
+	Horizontal
+	Layered
+)
+
+type Align uint8
+
+const (
+	Stretch Align = iota
+	Start
+	Center
+	End
+)
+
+type Node struct {
+	key      string
+	axis     Axis
+	align    Align
+	width    float32
+	height   float32
+	grow     float32
+	pad      geom.Insets
+	gap      float32
+	bg       gfx.Color
+	radius   float32
+	border   gfx.Color
+	borderW  float32
+	clip     bool
+	label    string
+	face     *text.Face
+	fg       gfx.Color
+	wrap     bool
+	pre      bool
+	center   bool
+	leading  float32
+	children []*Node
+
+	onClick  func()
+	onDouble func()
+	cursor   input.Cursor
+	scroll   bool
+	drag     bool
+	draw     func(c *gfx.Canvas, r geom.Rect)
+	offset   geom.Point
+
+	frame     geom.Rect
+	scrollMax float32
+	wrapped   []string
+	wrapW     float32
+}
+
+func Col(children ...*Node) *Node { return &Node{axis: Vertical, children: children} }
+
+func Row(children ...*Node) *Node { return &Node{axis: Horizontal, children: children} }
+
+func Stack(children ...*Node) *Node { return &Node{axis: Layered, children: children} }
+
+func Draw(fn func(c *gfx.Canvas, r geom.Rect)) *Node { return &Node{draw: fn} }
+
+func Spacer() *Node { return &Node{grow: 1} }
+
+func Label(s string, face *text.Face, col gfx.Color) *Node {
+	return &Node{label: s, face: face, fg: col}
+}
+
+func Text(s string, face *text.Face, col gfx.Color) *Node {
+	return &Node{label: s, face: face, fg: col, wrap: true}
+}
+
+func (n *Node) Pre() *Node { n.pre = true; return n }
+
+func (n *Node) Center() *Node { n.center = true; return n }
+
+func (n *Node) Leading(v float32) *Node { n.leading = v; return n }
+
+func (n *Node) Key(k string) *Node { n.key = k; return n }
+
+func (n *Node) W(v float32) *Node { n.width = v; return n }
+
+func (n *Node) H(v float32) *Node { n.height = v; return n }
+
+func (n *Node) Grow(f float32) *Node { n.grow = f; return n }
+
+func (n *Node) Pad(i geom.Insets) *Node { n.pad = i; return n }
+
+func (n *Node) Gap(v float32) *Node { n.gap = v; return n }
+
+func (n *Node) Align(a Align) *Node { n.align = a; return n }
+
+func (n *Node) Bg(c gfx.Color) *Node { n.bg = c; return n }
+
+func (n *Node) Radius(r float32) *Node { n.radius = r; return n }
+
+func (n *Node) Border(w float32, c gfx.Color) *Node { n.borderW, n.border = w, c; return n }
+
+func (n *Node) Clip() *Node { n.clip = true; return n }
+
+func (n *Node) OnClick(fn func()) *Node {
+	n.onClick = fn
+	if n.cursor == input.CursorDefault {
+		n.cursor = input.CursorPointer
+	}
+	return n
+}
+
+func (n *Node) OnDoubleClick(fn func()) *Node { n.onDouble = fn; return n }
+
+func (n *Node) Cursor(c input.Cursor) *Node { n.cursor = c; return n }
+
+func (n *Node) ScrollY() *Node { n.scroll, n.clip, n.axis = true, true, Vertical; return n }
+
+func (n *Node) Offset(dx, dy float32) *Node { n.offset = geom.Point{X: dx, Y: dy}; return n }
+
+func (n *Node) DragWindow() *Node { n.drag = true; return n }
+
+func (n *Node) Add(children ...*Node) *Node { n.children = append(n.children, children...); return n }
+
+func (n *Node) Frame() geom.Rect { return n.frame }
+
+func (n *Node) Find(k string) *Node {
+	if n.key == k {
+		return n
+	}
+	for _, c := range n.children {
+		if f := c.Find(k); f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+func (n *Node) Children() []*Node { return n.children }
