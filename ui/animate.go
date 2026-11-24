@@ -31,6 +31,8 @@ func (cx *Ctx) Animate(key string, target float32, dur time.Duration) float32 {
 	return e.v.Get(now)
 }
 
+func (cx *Ctx) KeepAnimating() { cx.r.animating = true }
+
 func (r *Root) Animating() bool { return r.animating }
 
 func (r *Root) pruneAnims() {
