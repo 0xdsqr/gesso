@@ -1,0 +1,73 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/0xdsqr/vellum/anim
+cpu: Apple M1 Pro
+BenchmarkValueGetMoving-10     	86936570	        13.76 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetMoving-10     	86405529	        13.76 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetMoving-10     	88921822	        13.78 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetMoving-10     	87447621	        13.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetMoving-10     	88126755	        13.79 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetMoving-10     	87688048	        13.73 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetResting-10    	561148748	         2.140 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetResting-10    	558751018	         2.146 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetResting-10    	554536230	         2.156 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetResting-10    	555142626	         2.152 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetResting-10    	557539531	         2.149 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueGetResting-10    	559912699	         2.148 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueActive-10        	183614438	         6.530 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueActive-10        	183774943	         6.531 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueActive-10        	183968158	         6.537 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueActive-10        	183865448	         6.522 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueActive-10        	184257322	         6.523 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueActive-10        	183548544	         6.533 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueSet-10           	55408480	        21.08 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueSet-10           	59800167	        20.94 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueSet-10           	57585831	        21.12 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueSet-10           	58578138	        21.97 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueSet-10           	56789611	        22.80 ns/op	       0 B/op	       0 allocs/op
+BenchmarkValueSet-10           	54622213	        22.17 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEaseOut-10            	511057837	         2.426 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEaseOut-10            	511580094	         2.365 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEaseOut-10            	458075731	         2.487 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEaseOut-10            	513969255	         2.361 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEaseOut-10            	482837474	         2.492 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEaseOut-10            	485684859	         2.287 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/0xdsqr/vellum/anim	36.354s
+goos: darwin
+goarch: arm64
+pkg: github.com/0xdsqr/vellum/geom
+cpu: Apple M1 Pro
+BenchmarkRectIntersect-10            	564590748	         2.136 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersect-10            	558982884	         2.158 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersect-10            	554960662	         2.185 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersect-10            	542218792	         2.219 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersect-10            	541060680	         2.217 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersect-10            	540597156	         2.219 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersectDisjoint-10    	545581124	         2.206 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersectDisjoint-10    	535401171	         2.229 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersectDisjoint-10    	531786818	         2.290 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersectDisjoint-10    	543818250	         2.158 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersectDisjoint-10    	558699532	         2.127 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectIntersectDisjoint-10    	566004584	         2.123 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectInset-10                	561778576	         2.154 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectInset-10                	554821039	         2.155 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectInset-10                	556883955	         2.156 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectInset-10                	556586378	         2.159 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectInset-10                	555364111	         2.162 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectInset-10                	555539586	         2.165 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectContains-10             	516601936	         2.289 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectContains-10             	527618926	         2.247 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectContains-10             	541798124	         2.290 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectContains-10             	507373386	         2.512 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectContains-10             	487081105	         2.585 ns/op	       0 B/op	       0 allocs/op
+BenchmarkRectContains-10             	455363181	         2.547 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHitTest1000-10              	 1000000	      1115 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHitTest1000-10              	 1000000	      1115 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHitTest1000-10              	 1000000	      1138 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHitTest1000-10              	 1000000	      1150 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHitTest1000-10              	  947330	      1138 ns/op	       0 B/op	       0 allocs/op
+BenchmarkHitTest1000-10              	 1000000	      1099 ns/op	       0 B/op	       0 allocs/op
+PASS
+ok  	github.com/0xdsqr/vellum/geom	35.798s
+?   	github.com/0xdsqr/vellum/input	[no test files]
