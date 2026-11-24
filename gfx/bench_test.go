@@ -185,3 +185,12 @@ func BenchmarkFillShadowMenuHole(b *testing.B) {
 		c.FillShadowAround(r, 10, 16, sh, hole)
 	}
 }
+
+func BenchmarkFillScrimRetinaWindow(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	c.Clear(window)
+	scrim := Hex(0x000000).WithAlpha(0.4)
+	for b.Loop() {
+		c.FillRect(geom.Rect{W: float32(retinaW) / retinaScale, H: float32(retinaH) / retinaScale}, scrim)
+	}
+}

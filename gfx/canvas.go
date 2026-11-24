@@ -1,6 +1,7 @@
 package gfx
 
 import (
+	"encoding/binary"
 	"image"
 	"math"
 
@@ -245,17 +246,42 @@ func fillSpan(span []byte, col Color, a float32) {
 		return
 	}
 	cov := uint32(a*255 + 0.5)
-	if cov == 255 && col.A == 255 {
-		p := premul(col, 255)
+	p := premul(col, cov)
+	switch p[3] {
+	case 0:
+		return
+	case 255:
 		span[0], span[1], span[2], span[3] = p[0], p[1], p[2], p[3]
 		for off := 4; off < len(span); off *= 2 {
 			copy(span[off:], span[:off])
 		}
 		return
 	}
-	for i := 0; i < len(span); i += 4 {
-		blend(span[i:i+4], col, cov)
+	ia := 255 - uint32(p[3])
+	src := uint64(binary.LittleEndian.Uint32(p[:]))
+	src |= src << 32
+	n := len(span) &^ 7
+	for i := 0; i < n; i += 8 {
+		d := binary.LittleEndian.Uint64(span[i:])
+		binary.LittleEndian.PutUint64(span[i:], src+scale2(d, uint64(ia)))
 	}
+	for i := n; i+4 <= len(span); i += 4 {
+		d := span[i : i+4 : i+4]
+		d[0] = p[0] + uint8((uint32(d[0])*ia+127)/255)
+		d[1] = p[1] + uint8((uint32(d[1])*ia+127)/255)
+		d[2] = p[2] + uint8((uint32(d[2])*ia+127)/255)
+		d[3] = p[3] + uint8((uint32(d[3])*ia+127)/255)
+	}
+}
+
+const lanes = 0x00ff00ff00ff00ff
+
+func scale2(d, a uint64) uint64 {
+	rb := (d&lanes)*a + 0x0080008000800080
+	rb = ((rb + (rb>>8)&lanes) >> 8) & lanes
+	ag := ((d>>8)&lanes)*a + 0x0080008000800080
+	ag = (ag + (ag>>8)&lanes) &^ lanes
+	return rb | ag
 }
 
 func blendCov(dst []byte, col Color, a float32) {
