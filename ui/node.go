@@ -59,6 +59,13 @@ type Node struct {
 	scrollMax float32
 	wrapped   []string
 	wrapW     float32
+
+	sized bool
+	isize geom.Size
+	hasH  bool
+	hForW float32
+	hForH float32
+	main  float32
 }
 
 func Col(children ...*Node) *Node { return &Node{axis: Vertical, children: children} }

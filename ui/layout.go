@@ -3,12 +3,27 @@ package ui
 import "github.com/0xdsqr/vellum/geom"
 
 func (n *Node) Layout(size geom.Size) {
+	n.forget()
 	n.place(geom.Rect{W: size.W, H: size.H}, nil)
+}
+
+func (n *Node) forget() {
+	n.sized, n.hasH = false, false
+	for _, c := range n.children {
+		c.forget()
+	}
 }
 
 type scrollOffsets map[string]float32
 
 func (n *Node) intrinsic() geom.Size {
+	if !n.sized {
+		n.isize, n.sized = n.measure(), true
+	}
+	return n.isize
+}
+
+func (n *Node) measure() geom.Size {
 	var s geom.Size
 	switch {
 	case n.face != nil && n.wrap:
@@ -55,6 +70,15 @@ func (n *Node) intrinsic() geom.Size {
 }
 
 func (n *Node) heightFor(w float32) float32 {
+	if n.hasH && n.hForW == w {
+		return n.hForH
+	}
+	h := n.measureHeight(w)
+	n.hasH, n.hForW, n.hForH = true, w, h
+	return h
+}
+
+func (n *Node) measureHeight(w float32) float32 {
 	switch {
 	case n.height > 0:
 		return n.height
@@ -84,8 +108,9 @@ func (n *Node) heightFor(w float32) float32 {
 		}
 		h += n.gap * float32(len(n.children)-1)
 	case Horizontal:
-		for i, cw := range n.rowWidths(inner) {
-			h = max(h, n.children[i].heightFor(cw))
+		n.rowWidths(inner)
+		for _, c := range n.children {
+			h = max(h, c.heightFor(c.main))
 		}
 	}
 	return h + n.pad.Vertical()
@@ -101,31 +126,29 @@ func (n *Node) colChildWidth(c *Node, inner float32) float32 {
 	return min(c.intrinsic().W, inner)
 }
 
-func (n *Node) rowWidths(inner float32) []float32 {
-	ws := make([]float32, len(n.children))
+func (n *Node) rowWidths(inner float32) {
 	var used, grow, growW float32
-	for i, c := range n.children {
-		ws[i] = c.intrinsic().W
-		used += ws[i]
+	for _, c := range n.children {
+		c.main = c.intrinsic().W
+		used += c.main
 		grow += c.grow
 		if c.grow > 0 {
-			growW += ws[i]
+			growW += c.main
 		}
 	}
 	used += n.gap * float32(len(n.children)-1)
 	switch free := inner - used; {
 	case free > 0 && grow > 0:
-		for i, c := range n.children {
-			ws[i] += free * c.grow / grow
+		for _, c := range n.children {
+			c.main += free * c.grow / grow
 		}
 	case free < 0 && growW > 0:
-		for i, c := range n.children {
+		for _, c := range n.children {
 			if c.grow > 0 {
-				ws[i] = max(ws[i]+free*ws[i]/growW, 0)
+				c.main = max(c.main+free*c.main/growW, 0)
 			}
 		}
 	}
-	return ws
 }
 
 func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
@@ -144,14 +167,13 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 		return
 	}
 
-	mains := make([]float32, len(n.children))
 	if n.axis == Horizontal {
-		mains = n.rowWidths(inner.W)
+		n.rowWidths(inner.W)
 	} else {
 		var used, grow float32
-		for i, c := range n.children {
-			mains[i] = c.heightFor(n.colChildWidth(c, inner.W))
-			used += mains[i]
+		for _, c := range n.children {
+			c.main = c.heightFor(n.colChildWidth(c, inner.W))
+			used += c.main
 			grow += c.grow
 		}
 		used += n.gap * float32(len(n.children)-1)
@@ -159,8 +181,8 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 			n.scrollMax = max(used-inner.H, 0)
 		}
 		if free := max(inner.H-used, 0); grow > 0 {
-			for i, c := range n.children {
-				mains[i] += free * c.grow / grow
+			for _, c := range n.children {
+				c.main += free * c.grow / grow
 			}
 		}
 	}
@@ -172,8 +194,8 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 		pos = -off
 	}
 	_, availCross := split(n.axis, inner.Size())
-	for i, c := range n.children {
-		m := mains[i]
+	for _, c := range n.children {
+		m := c.main
 		var cr float32
 		fixed := false
 		if n.axis == Vertical {

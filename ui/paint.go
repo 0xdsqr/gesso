@@ -41,7 +41,7 @@ func (n *Node) Paint(c *gfx.Canvas) {
 
 func (n *Node) paintLabel(c *gfx.Canvas) {
 	box := n.frame.Inset(n.pad)
-	s := fit(n, box.W)
+	s := n.face.Truncate(n.label, box.W, ellipsis)
 	m := n.face.Metrics()
 	baseline := box.Y + (box.H-m.LineHeight)/2 + m.Ascent
 	c.PushClip(box)
@@ -68,18 +68,3 @@ func (n *Node) paintText(c *gfx.Canvas) {
 }
 
 func splitLines(s string) []string { return strings.Split(s, "\n") }
-
-func fit(n *Node, w float32) string {
-	if n.face.Measure(n.label) <= w {
-		return n.label
-	}
-	r := []rune(n.label)
-	for len(r) > 0 {
-		r = r[:len(r)-1]
-		s := string(r) + ellipsis
-		if n.face.Measure(s) <= w {
-			return s
-		}
-	}
-	return ""
-}

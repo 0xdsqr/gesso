@@ -8,6 +8,7 @@ import (
 
 type Root struct {
 	view func(*Ctx) *Node
+	cx   Ctx
 	tree *Node
 	size geom.Size
 
@@ -29,7 +30,9 @@ func (cx *Ctx) Pressed(key string) bool { return key != "" && cx.r.press == key 
 func (cx *Ctx) Size() geom.Size { return cx.r.size }
 
 func NewRoot(view func(*Ctx) *Node) *Root {
-	return &Root{view: view, scroll: scrollOffsets{}}
+	r := &Root{view: view, scroll: scrollOffsets{}}
+	r.cx.r = r
+	return r
 }
 
 func (r *Root) Draw(c *gfx.Canvas) {
@@ -151,7 +154,8 @@ func (r *Root) ScrollOffset(key string) float32 { return r.scroll[key] }
 func (r *Root) SetScrollOffset(key string, off float32) { r.scroll[key] = off }
 
 func (r *Root) build() {
-	r.tree = r.view(&Ctx{r})
+	r.tree = r.view(&r.cx)
+	r.tree.forget()
 	r.tree.place(geom.Rect{W: r.size.W, H: r.size.H}, r.scroll)
 }
 
