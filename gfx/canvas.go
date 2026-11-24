@@ -14,8 +14,9 @@ type Canvas struct {
 	Stride int
 	Scale  float32
 
-	clip  pxRect
-	clips []pxRect
+	clip    pxRect
+	clips   []pxRect
+	scratch *pathScratch
 }
 
 type pxRect struct{ x0, y0, x1, y1 int }

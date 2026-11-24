@@ -86,36 +86,51 @@ func (p *Path) add(pt pathPt) {
 }
 
 type polyline struct {
-	pts    []geom.Point
+	a, b   int
 	closed bool
 }
 
-func (p *Path) flatten(scale float32) []polyline {
-	out := make([]polyline, 0, len(p.subs))
+type pathScratch struct {
+	z    vector.Rasterizer
+	img  image.Alpha
+	mask []byte
+	pts  []geom.Point
+	pls  []polyline
+	ox   float32
+	oy   float32
+}
+
+func (c *Canvas) flatten(p *Path) *pathScratch {
+	if c.scratch == nil {
+		c.scratch = &pathScratch{}
+	}
+	ps := c.scratch
+	ps.pts, ps.pls = ps.pts[:0], ps.pls[:0]
+	scale := c.Scale
 	sc := func(q geom.Point) geom.Point { return geom.Point{X: q.X * scale, Y: q.Y * scale} }
 	for _, s := range p.subs {
-		pl := polyline{closed: s.closed}
+		start := len(ps.pts)
 		for i, pt := range s.pts {
 			end := sc(pt.p)
 			if i == 0 || pt.op == 0 {
-				pl.pts = append(pl.pts, end)
+				ps.pts = append(ps.pts, end)
 				continue
 			}
-			from := pl.pts[len(pl.pts)-1]
+			from := ps.pts[len(ps.pts)-1]
 			c1, c2 := sc(pt.c1), sc(pt.c2)
 			n := curveSteps(from, c1, c2, end)
 			for k := 1; k <= n; k++ {
 				t := float32(k) / float32(n)
 				if pt.op == 1 {
-					pl.pts = append(pl.pts, quad(from, c1, end, t))
+					ps.pts = append(ps.pts, quad(from, c1, end, t))
 				} else {
-					pl.pts = append(pl.pts, cubic(from, c1, c2, end, t))
+					ps.pts = append(ps.pts, cubic(from, c1, c2, end, t))
 				}
 			}
 		}
-		out = append(out, pl)
+		ps.pls = append(ps.pls, polyline{a: start, b: len(ps.pts), closed: s.closed})
 	}
-	return out
+	return ps
 }
 
 func curveSteps(a, b, c, d geom.Point) int {
@@ -145,14 +160,14 @@ func (c *Canvas) FillPath(p *Path, col Color) {
 	if col.A == 0 {
 		return
 	}
-	c.rasterize(p.flatten(c.Scale), 0, col, nil)
+	c.rasterize(c.flatten(p), 0, col, nil)
 }
 
 func (c *Canvas) FillPathLinear(p *Path, a, b geom.Point, c0, c1 Color) {
 	ax, ay := a.X*c.Scale, a.Y*c.Scale
 	dx, dy := (b.X-a.X)*c.Scale, (b.Y-a.Y)*c.Scale
 	l2 := dx*dx + dy*dy
-	c.rasterize(p.flatten(c.Scale), 0, c0, func(x, y float32) Color {
+	c.rasterize(c.flatten(p), 0, c0, func(x, y float32) Color {
 		t := float32(0)
 		if l2 > 0 {
 			t = clamp01(((x-ax)*dx + (y-ay)*dy) / l2)
@@ -170,17 +185,15 @@ func (c *Canvas) StrokePath(p *Path, width float32, col Color) {
 	if col.A == 0 || width <= 0 {
 		return
 	}
-	c.rasterize(p.flatten(c.Scale), width*c.Scale/2, col, nil)
+	c.rasterize(c.flatten(p), width*c.Scale/2, col, nil)
 }
 
-func (c *Canvas) rasterize(pls []polyline, hw float32, col Color, shade func(x, y float32) Color) {
+func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x, y float32) Color) {
 	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
-	for _, pl := range pls {
-		for _, q := range pl.pts {
-			minX, minY = min(minX, q.X), min(minY, q.Y)
-			maxX, maxY = max(maxX, q.X), max(maxY, q.Y)
-		}
+	for _, q := range ps.pts {
+		minX, minY = min(minX, q.X), min(minY, q.Y)
+		maxX, maxY = max(maxX, q.X), max(maxY, q.Y)
 	}
 	x0 := max(int(math.Floor(float64(minX-hw)))-1, c.clip.x0)
 	y0 := max(int(math.Floor(float64(minY-hw)))-1, c.clip.y0)
@@ -190,37 +203,36 @@ func (c *Canvas) rasterize(pls []polyline, hw float32, col Color, shade func(x, 
 		return
 	}
 	w, h := x1-x0, y1-y0
-	z := vector.NewRasterizer(w, h)
-	ox, oy := float32(x0), float32(y0)
-	poly := func(pts ...geom.Point) {
-		z.MoveTo(pts[0].X-ox, pts[0].Y-oy)
-		for _, q := range pts[1:] {
-			z.LineTo(q.X-ox, q.Y-oy)
-		}
-		z.ClosePath()
-	}
-	for _, pl := range pls {
-		if len(pl.pts) == 0 {
+	ps.z.Reset(w, h)
+	ps.ox, ps.oy = float32(x0), float32(y0)
+	for _, pl := range ps.pls {
+		pts := ps.pts[pl.a:pl.b]
+		if len(pts) == 0 {
 			continue
 		}
 		if hw == 0 {
-			if len(pl.pts) >= 3 {
-				poly(pl.pts...)
+			if len(pts) >= 3 {
+				ps.poly(pts)
 			}
 			continue
 		}
-		strokePolyline(pl, hw, poly)
+		ps.stroke(pts, pl.closed, hw)
 	}
-	mask := image.NewAlpha(image.Rect(0, 0, w, h))
-	z.Draw(mask, mask.Bounds(), image.Opaque, image.Point{})
+	if cap(ps.mask) < w*h {
+		ps.mask = make([]byte, w*h)
+	}
+	ps.mask = ps.mask[:w*h]
+	clear(ps.mask)
+	ps.img = image.Alpha{Pix: ps.mask, Stride: w, Rect: image.Rect(0, 0, w, h)}
+	ps.z.Draw(&ps.img, ps.img.Rect, image.Opaque, image.Point{})
 	if shade == nil {
-		c.BlendMask(mask.Pix, w, h, mask.Stride, x0, y0, col)
+		c.BlendMask(ps.mask, w, h, w, x0, y0, col)
 		return
 	}
 	for py := range h {
 		row := c.Pix[(y0+py)*c.Stride:]
 		for px := range w {
-			if m := mask.Pix[py*mask.Stride+px]; m != 0 {
+			if m := ps.mask[py*w+px]; m != 0 {
 				x := x0 + px
 				blend(row[x*4:x*4+4], shade(float32(x)+0.5, float32(y0+py)+0.5), uint32(m))
 			}
@@ -228,37 +240,54 @@ func (c *Canvas) rasterize(pls []polyline, hw float32, col Color, shade func(x, 
 	}
 }
 
-func strokePolyline(pl polyline, hw float32, poly func(...geom.Point)) {
-	pts := pl.pts
-	if pl.closed && len(pts) > 1 && pts[0] != pts[len(pts)-1] {
-		pts = append(pts[:len(pts):len(pts)], pts[0])
+func (ps *pathScratch) poly(pts []geom.Point) {
+	ps.z.MoveTo(pts[0].X-ps.ox, pts[0].Y-ps.oy)
+	for _, q := range pts[1:] {
+		ps.z.LineTo(q.X-ps.ox, q.Y-ps.oy)
 	}
+	ps.z.ClosePath()
+}
+
+func (ps *pathScratch) stroke(pts []geom.Point, closed bool, hw float32) {
 	for i, a := range pts {
-		disc(a, hw, poly)
-		if i == 0 {
-			continue
+		ps.disc(a, hw)
+		if i > 0 {
+			ps.segment(pts[i-1], a, hw)
 		}
-		p0 := pts[i-1]
-		l := dist(p0, a)
-		if l == 0 {
-			continue
-		}
-		nx, ny := -(a.Y-p0.Y)/l*hw, (a.X-p0.X)/l*hw
-		poly(
-			geom.Point{X: p0.X + nx, Y: p0.Y + ny},
-			geom.Point{X: a.X + nx, Y: a.Y + ny},
-			geom.Point{X: a.X - nx, Y: a.Y - ny},
-			geom.Point{X: p0.X - nx, Y: p0.Y - ny},
-		)
+	}
+	if closed && len(pts) > 1 && pts[0] != pts[len(pts)-1] {
+		ps.disc(pts[0], hw)
+		ps.segment(pts[len(pts)-1], pts[0], hw)
 	}
 }
 
-func disc(c geom.Point, r float32, poly func(...geom.Point)) {
-	const n = 16
-	var pts [n]geom.Point
-	for i := range n {
-		a := -2 * math.Pi * float64(i) / n
-		pts[i] = geom.Point{X: c.X + r*float32(math.Cos(a)), Y: c.Y + r*float32(math.Sin(a))}
+func (ps *pathScratch) segment(p0, a geom.Point, hw float32) {
+	l := dist(p0, a)
+	if l == 0 {
+		return
 	}
-	poly(pts[:]...)
+	nx, ny := -(a.Y-p0.Y)/l*hw, (a.X-p0.X)/l*hw
+	q := [4]geom.Point{
+		{X: p0.X + nx, Y: p0.Y + ny},
+		{X: a.X + nx, Y: a.Y + ny},
+		{X: a.X - nx, Y: a.Y - ny},
+		{X: p0.X - nx, Y: p0.Y - ny},
+	}
+	ps.poly(q[:])
+}
+
+var discUnit = func() (u [16]geom.Point) {
+	for i := range u {
+		a := -2 * math.Pi * float64(i) / 16
+		u[i] = geom.Point{X: float32(math.Cos(a)), Y: float32(math.Sin(a))}
+	}
+	return u
+}()
+
+func (ps *pathScratch) disc(c geom.Point, r float32) {
+	var pts [16]geom.Point
+	for i, u := range discUnit {
+		pts[i] = geom.Point{X: c.X + r*u.X, Y: c.Y + r*u.Y}
+	}
+	ps.poly(pts[:])
 }
