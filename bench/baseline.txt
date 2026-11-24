@@ -164,12 +164,6 @@ goos: darwin
 goarch: arm64
 pkg: github.com/0xdsqr/vellum/text
 cpu: Apple M1 Pro
-BenchmarkLoadSystemUI-10        	      38	  32134511 ns/op	   36793 B/op	      39 allocs/op
-BenchmarkLoadSystemUI-10        	     100	  32091443 ns/op	   36874 B/op	      39 allocs/op
-BenchmarkLoadSystemUI-10        	     100	  34058777 ns/op	   36861 B/op	      39 allocs/op
-BenchmarkLoadSystemUI-10        	      31	  37895480 ns/op	   36676 B/op	      39 allocs/op
-BenchmarkLoadSystemUI-10        	      61	  31788047 ns/op	   36676 B/op	      39 allocs/op
-BenchmarkLoadSystemUI-10        	     100	  30515448 ns/op	   36676 B/op	      39 allocs/op
 BenchmarkParseFont-10           	  559258	      2180 ns/op	    6380 B/op	      10 allocs/op
 BenchmarkParseFont-10           	  535110	      2143 ns/op	    6380 B/op	      10 allocs/op
 BenchmarkParseFont-10           	  532352	      2136 ns/op	    6380 B/op	      10 allocs/op
