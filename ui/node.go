@@ -26,47 +26,48 @@ const (
 
 type Node struct {
 	key      string
-	axis     Axis
-	align    Align
-	width    float32
-	height   float32
-	grow     float32
-	pad      geom.Insets
-	gap      float32
-	bg       gfx.Color
-	radius   float32
-	border   gfx.Color
-	borderW  float32
-	clip     bool
 	label    string
 	face     *text.Face
-	fg       gfx.Color
-	wrap     bool
-	pre      bool
-	center   bool
-	leading  float32
 	children []*Node
-
 	onClick  func()
 	onDouble func()
-	cursor   input.Cursor
-	scroll   bool
-	drag     bool
 	draw     func(c *gfx.Canvas, r geom.Rect)
-	offset   geom.Point
 	list     *listSpec
+	wrapped  []string
 
-	frame     geom.Rect
+	pad    geom.Insets
+	frame  geom.Rect
+	offset geom.Point
+	isize  geom.Size
+
+	width     float32
+	height    float32
+	grow      float32
+	gap       float32
+	radius    float32
+	borderW   float32
+	leading   float32
 	scrollMax float32
-	wrapped   []string
 	wrapW     float32
+	hForW     float32
+	hForH     float32
+	main      float32
 
-	sized bool
-	isize geom.Size
-	hasH  bool
-	hForW float32
-	hForH float32
-	main  float32
+	bg     gfx.Color
+	border gfx.Color
+	fg     gfx.Color
+
+	axis   Axis
+	align  Align
+	cursor input.Cursor
+	wrap   bool
+	pre    bool
+	center bool
+	clip   bool
+	scroll bool
+	drag   bool
+	sized  bool
+	hasH   bool
 }
 
 func Col(children ...*Node) *Node { return &Node{axis: Vertical, children: children} }
