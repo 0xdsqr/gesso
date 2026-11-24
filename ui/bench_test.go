@@ -193,3 +193,34 @@ func BenchmarkTextFieldType(b *testing.B) {
 		f.Key(del, Clipboard{})
 	}
 }
+
+func BenchmarkFocusTab1000(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	l := newList(1000)
+	r := NewRoot(func(cx *Ctx) *Node {
+		n := l.view(cx)
+		for _, row := range n.Children()[1].Children()[1].Children() {
+			row.Focusable()
+		}
+		return n
+	})
+	r.Draw(c)
+	tab := input.Event{Kind: input.KeyDown, Key: input.KeyTab}
+	for b.Loop() {
+		r.Handle(tab)
+	}
+}
+
+func BenchmarkShortcut(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	l := newList(100)
+	hits := 0
+	r := NewRoot(func(cx *Ctx) *Node {
+		return l.view(cx).Shortcut('k', input.Command, func() { hits++ })
+	})
+	r.Draw(c)
+	ev := input.Event{Kind: input.KeyDown, Key: 'k', Mods: input.Command}
+	for b.Loop() {
+		r.Handle(ev)
+	}
+}

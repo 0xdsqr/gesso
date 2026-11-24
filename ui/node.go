@@ -30,7 +30,7 @@ type Node struct {
 	face     *text.Face
 	children []*Node
 	onClick  func()
-	onDouble func()
+	ext      *nodeExt
 	draw     func(c *gfx.Canvas, r geom.Rect)
 	list     *listSpec
 	wrapped  []string
@@ -66,6 +66,7 @@ type Node struct {
 	clip   bool
 	scroll bool
 	drag   bool
+	focus  bool
 	sized  bool
 	hasH   bool
 }
@@ -124,7 +125,36 @@ func (n *Node) OnClick(fn func()) *Node {
 	return n
 }
 
-func (n *Node) OnDoubleClick(fn func()) *Node { n.onDouble = fn; return n }
+type nodeExt struct {
+	onDouble  func()
+	onKey     func(input.Event) bool
+	shortcuts []shortcut
+}
+
+type shortcut struct {
+	key  input.Key
+	mods input.Modifiers
+	run  func()
+}
+
+func (n *Node) extra() *nodeExt {
+	if n.ext == nil {
+		n.ext = &nodeExt{}
+	}
+	return n.ext
+}
+
+func (n *Node) OnDoubleClick(fn func()) *Node { n.extra().onDouble = fn; return n }
+
+func (n *Node) Focusable() *Node { n.focus = true; return n }
+
+func (n *Node) OnKey(fn func(ev input.Event) bool) *Node { n.extra().onKey = fn; return n }
+
+func (n *Node) Shortcut(k input.Key, mods input.Modifiers, run func()) *Node {
+	e := n.extra()
+	e.shortcuts = append(e.shortcuts, shortcut{key: k, mods: mods, run: run})
+	return n
+}
 
 func (n *Node) Cursor(c input.Cursor) *Node { n.cursor = c; return n }
 

@@ -21,6 +21,11 @@ type Root struct {
 	cursor     input.Cursor
 	scroll     scrollOffsets
 	reveal     string
+
+	focus        string
+	focusVisible bool
+	path         []*Node
+	keys         []string
 }
 
 type Ctx struct{ r *Root }
@@ -66,6 +71,7 @@ func (r *Root) Draw(c *gfx.Canvas) {
 		r.reveal = ""
 	}
 	r.tree.Paint(c)
+	r.paintFocus(c)
 }
 
 func (r *Root) Reveal(key string) { r.reveal = key }
@@ -122,7 +128,8 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		}
 		r.pointer, r.hasPointer = ev.Pos, true
 		r.press = keyOf(r.tree.hit(ev.Pos))
-		return r.press != "", r.press != ""
+		changed := r.setFocus(keyOf(r.tree.focusAt(ev.Pos)), false)
+		return r.press != "", r.press != "" || changed
 	case input.MouseUp:
 		if ev.Button != input.ButtonLeft || r.press == "" {
 			return false, false
@@ -131,13 +138,15 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		pressed := r.press
 		r.press = ""
 		if n != nil && n.key == pressed {
-			if ev.Clicks == 2 && n.onDouble != nil {
-				n.onDouble()
+			if ev.Clicks == 2 && n.ext != nil && n.ext.onDouble != nil {
+				n.ext.onDouble()
 			} else {
 				n.onClick()
 			}
 		}
 		return true, true
+	case input.KeyDown:
+		return r.key(ev)
 	case input.Scroll:
 		n := r.tree.scrollAt(ev.Pos)
 		if n == nil {
