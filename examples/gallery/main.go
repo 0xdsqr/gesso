@@ -6,6 +6,8 @@ import (
 	"image/png"
 	"os"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/0xdsqr/vellum/geom"
 	"github.com/0xdsqr/vellum/gfx"
@@ -31,6 +33,11 @@ type state struct {
 	clicks     int
 	pick       int
 	items      []string
+	sort       int
+	more       bool
+	confirm    bool
+	ctxAt      *geom.Point
+	note       string
 }
 
 func (s *state) dark() bool {
@@ -114,6 +121,60 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Label(saved, t.Type.Small, c.TextSubtle),
 	)
 
+	closeMore := func() { s.more = false }
+	if s.more {
+		cx.Overlay(ui.Overlay{Anchor: "more", Place: ui.BelowEnd, Gap: 4, OnDismiss: closeMore}, func() *ui.Node {
+			return widget.Menu{Width: 220, Items: []widget.MenuItem{
+				{Label: "Rename", Shortcut: "⌘R", Run: func() { s.note = "Rename" }},
+				{Label: "Duplicate", Shortcut: "⌘D", Run: func() { s.note = "Duplicate" }},
+				{Label: "Archive", Disabled: true},
+				{Separator: true},
+				{Label: "Delete", Shortcut: "⌘⌫", Danger: true, Run: func() { s.confirm = true }},
+			}}.Node(cx, "more-menu", closeMore)
+		})
+	}
+	if s.confirm {
+		closeConfirm := func() { s.confirm = false }
+		widget.Dialog{
+			Title:   "Delete this project?",
+			Message: "Its files and history are removed for everyone. This can't be undone.",
+			Actions: []*ui.Node{
+				widget.Button{Label: "Cancel"}.Node(cx, "d-cancel", closeConfirm),
+				widget.Button{Label: "Delete project", Kind: widget.Danger}.Node(cx, "d-delete", func() {
+					s.note = "Deleted"
+					closeConfirm()
+				}),
+			},
+		}.Show(cx, "confirm", closeConfirm)
+	}
+	if s.ctxAt != nil {
+		closeCtx := func() { s.ctxAt = nil }
+		cx.Overlay(ui.Overlay{At: geom.Rect{X: s.ctxAt.X, Y: s.ctxAt.Y}, Place: ui.Below, OnDismiss: closeCtx}, func() *ui.Node {
+			return widget.Menu{Width: 200, Items: []widget.MenuItem{
+				{Label: "Copy", Shortcut: "⌘C", Run: func() { s.note = "Copy" }},
+				{Label: "Paste", Shortcut: "⌘V", Run: func() { s.note = "Paste" }},
+				{Separator: true},
+				{Label: "Show grid", Checked: true},
+				{Label: "Snap to grid"},
+			}}.Node(cx, "ctx-menu", closeCtx)
+		})
+	}
+	note := "Right-click here for a context menu"
+	if s.note != "" {
+		note = "Chose “" + s.note + "”"
+	}
+	overlays := section("OVERLAYS",
+		row(
+			widget.Select{Options: []string{"Newest first", "Oldest first", "Most active", "Alphabetical"}, Selected: s.sort, Width: 180}.Node(cx, "sort", func(i int) { s.sort = i }),
+			widget.Button{Label: "Help"}.Node(cx, "help", func() {}).Tooltip("Opens the guide in your browser"),
+			ui.Spacer(),
+			widget.Button{Label: "More", Trailing: widget.ChevronDownIcon}.Node(cx, "more", func() { s.more = !s.more }),
+		),
+		ui.Row(ui.Label(note, t.Type.Body, c.TextMuted)).Key("canvas").H(64).Align(ui.Center).Pad(geom.Sym(0, t.Space.L)).
+			Radius(t.Radius.M).Bg(c.Sunken).Border(1, c.Divider).
+			OnContextMenu(func(p geom.Point) { s.ctxAt = &p }),
+	)
+
 	list := ui.List(len(s.items), t.Size.Row, func(i int) *ui.Node {
 		k := "item:" + strconv.Itoa(i)
 		fg, bg := c.Text, gfx.Color{}
@@ -134,7 +195,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Col(
 			ui.Row(
 				ui.Col(buttons, toggles).Gap(t.Space.XL).Grow(1),
-				ui.Col(choices, inputs).Gap(t.Space.XL).Grow(1),
+				ui.Col(choices, inputs, overlays).Gap(t.Space.XL).Grow(1),
 			).Gap(t.Space.XL).Align(ui.Start),
 			lists,
 		).Key("page").ScrollY().Grow(1).Gap(t.Space.XL).Pad(geom.Insets{Left: t.Space.XL, Right: t.Space.XL, Bottom: t.Space.XL}),
@@ -147,6 +208,9 @@ func main() {
 	out := flag.String("png", "", "render one frame to this PNG file and quit")
 	appearance := flag.String("appearance", "system", "system, light or dark")
 	focus := flag.String("focus", "", "focus this key, as if by keyboard")
+	click := flag.String("click", "", "comma-separated keys to click before rendering")
+	rclick := flag.String("context", "", "key to right-click before rendering")
+	hover := flag.String("hover", "", "key to hover long enough for its tooltip")
 	flag.Parse()
 
 	s := &state{notify: true, sync: true, period: 1, volume: 64}
@@ -166,13 +230,41 @@ func main() {
 
 	if *out != "" {
 		c := gfx.NewCanvas(1960, 1640, 2)
-		if *focus != "" {
-			root.Focus(*focus)
-		}
-		for range 2 {
+		draw := func() {
 			c.Clear(root.Theme().Color.Window)
 			root.Draw(c)
 		}
+		draw()
+		at := func(key string) geom.Point {
+			if n := root.Find(key); n != nil {
+				f := n.Frame()
+				return geom.Point{X: f.X + f.W/2, Y: f.Y + f.H/2}
+			}
+			return geom.Point{}
+		}
+		for _, k := range strings.Split(*click, ",") {
+			if k == "" {
+				continue
+			}
+			p := at(k)
+			root.Handle(input.Event{Kind: input.MouseDown, Pos: p, Clicks: 1})
+			root.Handle(input.Event{Kind: input.MouseUp, Pos: p, Clicks: 1})
+			draw()
+		}
+		if *rclick != "" {
+			p := at(*rclick)
+			root.Handle(input.Event{Kind: input.MouseDown, Button: input.ButtonRight, Pos: geom.Point{X: p.X - 60, Y: p.Y}})
+			draw()
+		}
+		if *hover != "" {
+			root.Handle(input.Event{Kind: input.MouseMove, Pos: at(*hover)})
+			draw()
+			time.Sleep(700 * time.Millisecond)
+		}
+		if *focus != "" {
+			root.Focus(*focus)
+		}
+		draw()
 		f, err := os.Create(*out)
 		if err == nil {
 			err = png.Encode(f, c.Image())
