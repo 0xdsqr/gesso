@@ -166,26 +166,70 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 		return a
 	}
 
-	edge := int(math.Ceil(float64(max(radius, stroke)))) + 1
-	ix0, ix1 := int(r.X)+edge, int(r.MaxX())-edge
-	s0, s1 := max(ix0, x0), min(ix1, x1)
+	b0, b1 := float32(-1), float32(-1)
 	for py := y0; py < y1; py++ {
 		fy := float32(py) + 0.5
-		row := c.Pix[py*c.Stride:]
-		if s0 >= s1 {
-			for px := x0; px < x1; px++ {
-				blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
-			}
+		dy := abs(fy - cy)
+		bOut := halfAt(dy, hw+1, hh+1, radius+1)
+		if bOut < 0 {
 			continue
 		}
-		for px := x0; px < s0; px++ {
-			blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
+		if stroke > 0 {
+			b0 = halfAt(dy, hw-stroke-1, hh-stroke-1, max(inner-1, 0))
+			b1 = max(halfAt(dy, hw-stroke+1, hh-stroke+1, inner+1), b0)
 		}
-		for px := s1; px < x1; px++ {
-			blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
+		b2 := max(halfAt(dy, hw-1, hh-1, max(radius-1, 0)), b1)
+		b3 := max(bOut, b2)
+		row := c.Pix[py*c.Stride:]
+		edges := func(lo, hi float32) {
+			l0, l1, r0, r1 := band(cx, lo, hi, x0, x1)
+			for px := l0; px < l1; px++ {
+				blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
+			}
+			for px := r0; px < r1; px++ {
+				blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
+			}
 		}
-		fillSpan(row[s0*4:s1*4], col, cover(cx, fy))
+		if stroke > 0 {
+			edges(b0, b1)
+		}
+		if b2 > b1 {
+			l0, l1, r0, r1 := band(cx, b1, b2, x0, x1)
+			if l1 > l0 {
+				fillSpan(row[l0*4:l1*4], col, 1)
+			}
+			if r1 > r0 {
+				fillSpan(row[r0*4:r1*4], col, 1)
+			}
+		}
+		edges(b2, b3)
 	}
+}
+
+func halfAt(dy, hw, hh, r float32) float32 {
+	if hw <= 0 || hh <= 0 || dy > hh {
+		return -1
+	}
+	r = min(r, hw, hh)
+	if dy <= hh-r {
+		return hw
+	}
+	t := dy - (hh - r)
+	return hw - r + float32(math.Sqrt(float64(max(r*r-t*t, 0))))
+}
+
+func band(cx, lo, hi float32, x0, x1 int) (l0, l1, r0, r1 int) {
+	first := int(math.Ceil(float64(cx - hi - 0.5)))
+	last := int(math.Floor(float64(cx+hi-0.5))) + 1
+	if lo < 0 {
+		return max(first, x0), min(last, x1), 0, 0
+	}
+	l0, l1 = max(first, x0), min(int(math.Ceil(float64(cx-lo-0.5))), x1)
+	r0, r1 = max(int(math.Floor(float64(cx+lo-0.5)))+1, x0), min(last, x1)
+	if l1 > r0 {
+		r0 = l1
+	}
+	return l0, l1, r0, r1
 }
 
 func sdRoundRect(x, y, hw, hh, r float32) float32 {
