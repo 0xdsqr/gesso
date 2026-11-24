@@ -64,6 +64,11 @@
                 bin = "${self.packages.${system}.vellum}/bin";
               in
               {
+                gallery = {
+                  type = "app";
+                  program = "${bin}/gallery";
+                  meta.description = "Run the widget gallery";
+                };
                 hello = {
                   type = "app";
                   program = "${bin}/hello";
