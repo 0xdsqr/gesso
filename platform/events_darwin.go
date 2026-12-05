@@ -17,6 +17,10 @@ const (
 	nsModCommand = 1 << 20
 
 	lineScroll = 16
+
+	nsPhaseBegan     = 1
+	nsPhaseEnded     = 8
+	nsPhaseCancelled = 16
 )
 
 var namedKeys = map[uint16]input.Key{
@@ -99,15 +103,49 @@ func mouseEvent(view, ev objc.ID, kind input.Kind, b input.Button) input.Event {
 func scrollEvent(view, ev objc.ID) input.Event {
 	dx := objc.Send[float64](ev, sel("scrollingDeltaX"))
 	dy := objc.Send[float64](ev, sel("scrollingDeltaY"))
-	if !objc.Send[bool](ev, sel("hasPreciseScrollingDeltas")) {
+	precise := objc.Send[bool](ev, sel("hasPreciseScrollingDeltas"))
+	if !precise {
 		dx, dy = dx*lineScroll, dy*lineScroll
 	}
-	return input.Event{
-		Kind:  input.Scroll,
-		Pos:   viewPoint(view, ev),
-		Delta: geom.Point{X: float32(dx), Y: float32(dy)},
-		Mods:  modifiers(ev),
+	e := input.Event{
+		Kind:    input.Scroll,
+		Pos:     viewPoint(view, ev),
+		Delta:   geom.Point{X: float32(dx), Y: float32(dy)},
+		Mods:    modifiers(ev),
+		Precise: precise,
+		Phase:   phase(objc.Send[uint](ev, sel("phase"))),
 	}
+	if m := objc.Send[uint](ev, sel("momentumPhase")); m != 0 {
+		e.Momentum, e.Phase = true, phase(m)
+	}
+	return e
+}
+
+func phase(p uint) input.Phase {
+	switch {
+	case p&nsPhaseBegan != 0:
+		return input.PhaseBegan
+	case p&(nsPhaseEnded|nsPhaseCancelled) != 0:
+		return input.PhaseEnded
+	case p != 0:
+		return input.PhaseChanged
+	}
+	return input.PhaseNone
+}
+
+func gestureEvent(view, ev objc.ID, kind input.Kind) input.Event {
+	e := input.Event{Kind: kind, Pos: viewPoint(view, ev), Mods: modifiers(ev), Precise: true}
+	switch kind {
+	case input.Magnify:
+		e.Delta.X = float32(objc.Send[float64](ev, sel("magnification")))
+		e.Phase = phase(objc.Send[uint](ev, sel("phase")))
+	case input.Rotate:
+		e.Delta.X = objc.Send[float32](ev, sel("rotation"))
+		e.Phase = phase(objc.Send[uint](ev, sel("phase")))
+	case input.Swipe:
+		e.Delta = geom.Point{X: float32(objc.Send[float64](ev, sel("deltaX"))), Y: float32(objc.Send[float64](ev, sel("deltaY")))}
+	}
+	return e
 }
 
 func keyEvent(ev objc.ID) input.Event {

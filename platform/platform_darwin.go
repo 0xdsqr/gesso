@@ -372,6 +372,18 @@ func registerClasses() error {
 		{Cmd: sel("scrollWheel:"), Fn: onView(func(w *Window, ev objc.ID) {
 			w.dispatch(ev, scrollEvent(w.view, ev))
 		})},
+		{Cmd: sel("magnifyWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
+			w.dispatch(ev, gestureEvent(w.view, ev, input.Magnify))
+		})},
+		{Cmd: sel("rotateWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
+			w.dispatch(ev, gestureEvent(w.view, ev, input.Rotate))
+		})},
+		{Cmd: sel("swipeWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
+			w.dispatch(ev, gestureEvent(w.view, ev, input.Swipe))
+		})},
+		{Cmd: sel("smartMagnifyWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
+			w.dispatch(ev, gestureEvent(w.view, ev, input.SmartMagnify))
+		})},
 		{Cmd: sel("keyDown:"), Fn: func(self objc.ID, _ objc.SEL, ev objc.ID) {
 			w := app.byView[self]
 			if w == nil || !w.dispatch(ev, keyEvent(ev)) {

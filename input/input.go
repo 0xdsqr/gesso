@@ -11,6 +11,19 @@ const (
 	MouseLeave
 	Scroll
 	KeyDown
+	Magnify
+	Rotate
+	Swipe
+	SmartMagnify
+)
+
+type Phase uint8
+
+const (
+	PhaseNone Phase = iota
+	PhaseBegan
+	PhaseChanged
+	PhaseEnded
 )
 
 type Button uint8
@@ -55,7 +68,10 @@ type Event struct {
 	Button Button
 	Clicks int
 
-	Delta geom.Point
+	Delta    geom.Point
+	Phase    Phase
+	Momentum bool
+	Precise  bool
 
 	Key    Key
 	Mods   Modifiers
