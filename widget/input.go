@@ -2,6 +2,7 @@ package widget
 
 import (
 	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
 	"github.com/0xdsqr/gesso/ui"
 )
@@ -15,38 +16,70 @@ type TextInput struct {
 	OnSubmit    func(string)
 }
 
+type TextArea struct {
+	Field       *ui.TextField
+	Placeholder string
+	Width       float32
+	Lines       int
+	Disabled    bool
+	OnChange    func(string)
+}
+
 func (in TextInput) Node(cx *ui.Ctx, key string) *ui.Node {
 	t := cx.Theme()
-	c := t.Color
-	focused := cx.Focused(key) && !in.Disabled
-	bg, border := c.Sunken, c.Border
-	switch {
-	case focused:
-		bg, border = c.Surface, c.Accent
-	case cx.Hovered(key) && !in.Disabled:
-		border = c.TextSubtle
-	}
-	style := ui.TextFieldStyle{Face: t.Type.Body, Text: c.Text, Placeholder: c.TextSubtle, Caret: c.Accent, Selection: c.AccentSoft}
+	style, bg, border, focused := fieldLook(cx, key, in.Disabled)
 	if in.Secret {
 		style.Mask = '•'
 		in.Field.NoCopy = true
 	}
-	if in.Disabled {
+	n := ui.Row(in.Field.Node(style, in.Placeholder, focused).Grow(1)).Align(ui.Center).
+		Key(key).H(t.Size.Control).Pad(geom.Sym(0, 9)).Radius(t.Radius.M).Bg(bg).Border(1, border)
+	return fieldInput(cx, n, in.Field, in.Disabled, in.OnChange, in.OnSubmit)
+}
+
+func (in TextArea) Node(cx *ui.Ctx, key string) *ui.Node {
+	t := cx.Theme()
+	style, bg, border, focused := fieldLook(cx, key, in.Disabled)
+	in.Field.Multiline = true
+	w := in.Width
+	if w == 0 {
+		w = 320
+	}
+	pad := geom.Sym(6, 9)
+	n := in.Field.AreaNode(style, in.Placeholder, focused, w-pad.Left-pad.Right, t.Type.Leading, max(in.Lines, 1))
+	n = ui.Col(n).Key(key).W(w).Clip().Pad(pad).Radius(t.Radius.M).Bg(bg).Border(1, border)
+	return fieldInput(cx, n, in.Field, in.Disabled, in.OnChange, nil)
+}
+
+func fieldLook(cx *ui.Ctx, key string, disabled bool) (ui.TextFieldStyle, gfx.Color, gfx.Color, bool) {
+	t := cx.Theme()
+	c := t.Color
+	focused := cx.Focused(key) && !disabled
+	bg, border := c.Sunken, c.Border
+	switch {
+	case focused:
+		bg, border = c.Surface, c.Accent
+	case cx.Hovered(key) && !disabled:
+		border = c.TextSubtle
+	}
+	style := ui.TextFieldStyle{Face: t.Type.Body, Text: c.Text, Placeholder: c.TextSubtle, Caret: c.Accent, Selection: c.AccentSoft}
+	if disabled {
 		style.Text, style.Placeholder = fade(style.Text, disabledAlpha), fade(style.Placeholder, disabledAlpha)
 		bg, border = fade(bg, disabledAlpha), fade(border, disabledAlpha)
 	}
-	n := in.Field.Node(style, in.Placeholder, focused).
-		Key(key).H(t.Size.Control).Clip().Pad(geom.Sym(0, 9)).Radius(t.Radius.M).Bg(bg).Border(1, border)
-	if in.Disabled {
+	return style, bg, border, focused
+}
+
+func fieldInput(cx *ui.Ctx, n *ui.Node, f *ui.TextField, disabled bool, change, submit func(string)) *ui.Node {
+	if disabled {
 		return n.Cursor(input.CursorDefault)
 	}
-	f, change, submit := in.Field, in.OnChange, in.OnSubmit
-	return n.OnClick(func() {}).Cursor(input.CursorText).Focusable().OnKey(func(ev input.Event) bool {
-		if ev.Key == input.KeyEnter && submit != nil {
+	return n.Cursor(input.CursorText).Focusable().OnPointer(func(ev input.Event, _ geom.Rect) { f.Pointer(ev) }).OnKey(func(ev input.Event) bool {
+		if ev.Key == input.KeyEnter && submit != nil && ev.Mods&input.Shift == 0 {
 			submit(f.Text())
 			return true
 		}
-		if ev.Mods&input.Command != 0 && ev.Key != 'a' && ev.Key != 'c' && ev.Key != 'v' && ev.Text != "" {
+		if ev.Mods&input.Command != 0 && !editShortcut(ev.Key) {
 			return false
 		}
 		handled, changed := f.Key(ev, cx.Clipboard())
@@ -55,4 +88,12 @@ func (in TextInput) Node(cx *ui.Ctx, key string) *ui.Node {
 		}
 		return handled
 	})
+}
+
+func editShortcut(k input.Key) bool {
+	switch k {
+	case 'a', 'c', 'x', 'v', 'z', input.KeyArrowLeft, input.KeyArrowRight, input.KeyArrowUp, input.KeyArrowDown, input.KeyBackspace, input.KeyDelete:
+		return true
+	}
+	return false
 }

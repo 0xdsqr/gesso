@@ -2,6 +2,7 @@ package widget
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -84,6 +85,42 @@ func BenchmarkSliderDrag(b *testing.B) {
 func BenchmarkTyping(b *testing.B) {
 	r, c := newRoot()
 	r.Focus("name")
+	ev := input.Event{Kind: input.KeyDown, Key: 'a', Text: "a"}
+	del := input.Event{Kind: input.KeyDown, Key: input.KeyBackspace}
+	for b.Loop() {
+		r.Handle(ev)
+		r.Draw(c)
+		r.Handle(del)
+	}
+}
+
+func BenchmarkTextAreaFrame(b *testing.B) {
+	var f ui.TextField
+	f.SetText(strings.Repeat("The quick brown fox jumps over the lazy dog near the riverbank. ", 300))
+	f.Select(100, 4000)
+	r := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		return ui.Col(TextArea{Field: &f, Width: 600}.Node(cx, "notes")).ScrollY().Key("scroll").Pad(geom.All(24))
+	})
+	r.SetTheme(theme.Dark(theme.Fallback()))
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r.Focus("notes")
+	r.Draw(c)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}
+
+func BenchmarkTextAreaType(b *testing.B) {
+	var f ui.TextField
+	f.SetText(strings.Repeat("The quick brown fox jumps over the lazy dog near the riverbank. ", 300))
+	r := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		return ui.Col(TextArea{Field: &f, Width: 600}.Node(cx, "notes")).ScrollY().Key("scroll").Pad(geom.All(24))
+	})
+	r.SetTheme(theme.Dark(theme.Fallback()))
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r.Focus("notes")
+	f.Select(200, 200)
+	r.Draw(c)
 	ev := input.Event{Kind: input.KeyDown, Key: 'a', Text: "a"}
 	del := input.Event{Kind: input.KeyDown, Key: input.KeyBackspace}
 	for b.Loop() {
