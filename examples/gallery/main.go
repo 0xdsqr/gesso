@@ -3,6 +3,8 @@ package main
 import (
 	"flag"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"strconv"
@@ -14,10 +16,38 @@ import (
 	"github.com/0xdsqr/gesso/input"
 	"github.com/0xdsqr/gesso/perf"
 	"github.com/0xdsqr/gesso/platform"
+	"github.com/0xdsqr/gesso/svg"
 	"github.com/0xdsqr/gesso/theme"
 	"github.com/0xdsqr/gesso/ui"
 	"github.com/0xdsqr/gesso/widget"
 )
+
+var icons = []*svg.Icon{
+	svg.MustParse(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>`),
+	svg.MustParse(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>`),
+	svg.MustParse(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M3 9h18M8 2v4M16 2v4"/></svg>`),
+	svg.MustParse(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18z"/><path d="M12 7v5l3 3"/></svg>`),
+	svg.MustParse(`<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.6 7.1L12 17.3 5.8 21l1.6-7.1L2 9.2l7.1-.6z"/></svg>`),
+	svg.MustParse(`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#22c55e"/><path d="m7 12.5 3 3 7-7" fill="none" stroke="#fff" stroke-width="2.4"/></svg>`),
+}
+
+func avatar(a, b color.RGBA) *gfx.Image {
+	m := image.NewRGBA(image.Rect(0, 0, 128, 128))
+	for y := range 128 {
+		for x := range 128 {
+			t := float32(x+y) / 254
+			l := func(p, q uint8) uint8 { return uint8(float32(p) + (float32(q)-float32(p))*t) }
+			m.SetRGBA(x, y, color.RGBA{l(a.R, b.R), l(a.G, b.G), l(a.B, b.B), 255})
+		}
+	}
+	return gfx.NewImage(m)
+}
+
+var avatars = []*gfx.Image{
+	avatar(color.RGBA{0xf9, 0x73, 0x16, 255}, color.RGBA{0xdb, 0x27, 0x77, 255}),
+	avatar(color.RGBA{0x06, 0xb6, 0xd4, 255}, color.RGBA{0x63, 0x66, 0xf1, 255}),
+	avatar(color.RGBA{0x84, 0xcc, 0x16, 255}, color.RGBA{0x0d, 0x94, 0x88, 255}),
+}
 
 type state struct {
 	appearance int
@@ -108,6 +138,17 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		),
 	)
 
+	iconRow := row()
+	for _, ic := range icons {
+		iconRow.Add(ui.Icon(ic, 20, c.TextMuted))
+	}
+	people := []string{"Mira Okafor", "Theo Lindqvist", "Juno Park"}
+	peopleRow := row()
+	for i, name := range people {
+		peopleRow.Add(row(ui.Image(avatars[i], ui.Cover).W(28).H(28).Radius(14), ui.Label(name, t.Type.Body, c.Text)).Grow(1))
+	}
+	media := section("ICONS AND IMAGES", iconRow.Gap(t.Space.L), peopleRow)
+
 	choices := section("CHOICES",
 		row(
 			ui.Label("Appearance", t.Type.Body, c.Text).Grow(1),
@@ -131,7 +172,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	inputs := section("TEXT",
 		widget.TextInput{Field: &s.name, Placeholder: "Display name", OnSubmit: func(v string) { s.saved = v }}.Node(cx, "name"),
 		widget.TextInput{Field: &s.token, Placeholder: "API token", Secret: true}.Node(cx, "token"),
-		widget.TextArea{Field: &s.notes, Placeholder: "Notes", Lines: 3, Width: 360}.Node(cx, "notes"),
+		widget.TextArea{Field: &s.notes, Placeholder: "Notes", Lines: 3}.Node(cx, "notes"),
 		ui.Label(saved, t.Type.Small, c.TextSubtle),
 	)
 
@@ -208,7 +249,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Row(ui.Label("Gallery", t.Type.Title, c.Text)).H(52).Align(ui.Center).Pad(geom.Insets{Left: 92}).DragWindow(),
 		ui.Col(
 			ui.Row(
-				ui.Col(buttons, toggles, status).Gap(t.Space.XL).Grow(1),
+				ui.Col(buttons, toggles, status, media).Gap(t.Space.XL).Grow(1),
 				ui.Col(choices, inputs, overlays).Gap(t.Space.XL).Grow(1),
 			).Gap(t.Space.XL).Align(ui.Start),
 			lists,
