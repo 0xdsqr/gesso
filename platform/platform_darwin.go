@@ -314,6 +314,7 @@ func registerClasses() error {
 			}
 		}},
 		{Cmd: sel("stDrain"), Fn: func(objc.ID, objc.SEL) { drainPosted() }},
+		{Cmd: sel("stColor:"), Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) { colorFromPanel(sender) }},
 		{Cmd: sel("stAppearance:"), Fn: func(objc.ID, objc.SEL, objc.ID) {
 			if app.opts.AppearanceChanged != nil {
 				app.opts.AppearanceChanged()

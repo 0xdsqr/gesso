@@ -1,0 +1,161 @@
+package platform
+
+import (
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
+
+	"github.com/0xdsqr/gesso/gfx"
+)
+
+const (
+	nsModalResponseOK  = 1
+	nsAlertFirstButton = 1000
+)
+
+var (
+	utLoaded     bool
+	colorChanged func(gfx.Color)
+)
+
+func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
+	p := class("NSOpenPanel").Send(sel("openPanel"))
+	p.Send(sel("setCanChooseFiles:"), !o.Folders)
+	p.Send(sel("setCanChooseDirectories:"), o.Folders)
+	p.Send(sel("setAllowsMultipleSelection:"), o.Multiple)
+	p.Send(sel("setCanCreateDirectories:"), o.Folders)
+	configurePanel(p, o.Title, o.Message, o.Prompt, o.Directory, o.Extensions)
+	w.sheet(p, func(ok bool) {
+		if !ok {
+			done(nil)
+			return
+		}
+		urls := p.Send(sel("URLs"))
+		n := objc.Send[uint](urls, sel("count"))
+		paths := make([]string, 0, n)
+		for i := range n {
+			paths = append(paths, goString(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))))
+		}
+		done(paths)
+	})
+}
+
+func (w *Window) SaveFile(o SaveOptions, done func(path string)) {
+	p := class("NSSavePanel").Send(sel("savePanel"))
+	p.Send(sel("setCanCreateDirectories:"), true)
+	if o.Name != "" {
+		p.Send(sel("setNameFieldStringValue:"), nsString(o.Name))
+	}
+	configurePanel(p, o.Title, o.Message, o.Prompt, o.Directory, o.Extensions)
+	w.sheet(p, func(ok bool) {
+		if !ok {
+			done("")
+			return
+		}
+		done(goString(p.Send(sel("URL")).Send(sel("path"))))
+	})
+}
+
+func configurePanel(p objc.ID, title, message, prompt, dir string, exts []string) {
+	if title != "" {
+		p.Send(sel("setTitle:"), nsString(title))
+	}
+	if message != "" {
+		p.Send(sel("setMessage:"), nsString(message))
+	}
+	if prompt != "" {
+		p.Send(sel("setPrompt:"), nsString(prompt))
+	}
+	if dir != "" {
+		p.Send(sel("setDirectoryURL:"), class("NSURL").Send(sel("fileURLWithPath:isDirectory:"), nsString(dir), true))
+	}
+	if types := contentTypes(exts); types != 0 {
+		p.Send(sel("setAllowedContentTypes:"), types)
+	}
+}
+
+func contentTypes(exts []string) objc.ID {
+	if len(exts) == 0 {
+		return 0
+	}
+	if !utLoaded {
+		if _, err := purego.Dlopen("/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers", purego.RTLD_GLOBAL|purego.RTLD_NOW); err != nil {
+			return 0
+		}
+		utLoaded = true
+	}
+	arr := class("NSMutableArray").Send(sel("array"))
+	for _, e := range exts {
+		if t := class("UTType").Send(sel("typeWithFilenameExtension:"), nsString(e)); t != 0 {
+			arr.Send(sel("addObject:"), t)
+		}
+	}
+	return arr
+}
+
+func (w *Window) sheet(p objc.ID, done func(ok bool)) {
+	var block objc.Block
+	block = objc.NewBlock(func(_ objc.Block, result int) {
+		done(result == nsModalResponseOK)
+		Post(block.Release)
+	})
+	if w.ns == 0 || !w.open {
+		Post(func() { done(objc.Send[int](p, sel("runModal")) == nsModalResponseOK) })
+		block.Release()
+		return
+	}
+	p.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
+}
+
+func (w *Window) Alert(o AlertOptions, done func(button int)) {
+	a := class("NSAlert").Send(sel("alloc")).Send(sel("init"))
+	a.Send(sel("setAlertStyle:"), [...]uint{1, 0, 2}[min(o.Style, AlertCritical)])
+	a.Send(sel("setMessageText:"), nsString(o.Message))
+	if o.Detail != "" {
+		a.Send(sel("setInformativeText:"), nsString(o.Detail))
+	}
+	buttons := o.Buttons
+	if len(buttons) == 0 {
+		buttons = []string{"OK"}
+	}
+	for _, b := range buttons {
+		a.Send(sel("addButtonWithTitle:"), nsString(b))
+	}
+	var block objc.Block
+	block = objc.NewBlock(func(_ objc.Block, result int) {
+		if done != nil {
+			done(result - nsAlertFirstButton)
+		}
+		Post(func() {
+			block.Release()
+			a.Send(sel("release"))
+		})
+	})
+	a.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
+}
+
+func (w *Window) PickColor(initial gfx.Color, changed func(gfx.Color)) {
+	p := class("NSColorPanel").Send(sel("sharedColorPanel"))
+	colorChanged = nil
+	p.Send(sel("setShowsAlpha:"), true)
+	p.Send(sel("setColor:"), nsColor(initial))
+	colorChanged = changed
+	p.Send(sel("setTarget:"), app.delegate)
+	p.Send(sel("setAction:"), sel("stColor:"))
+	p.Send(sel("setContinuous:"), true)
+	p.Send(sel("orderFront:"), objc.ID(0))
+}
+
+func colorFromPanel(sender objc.ID) {
+	if colorChanged == nil {
+		return
+	}
+	c := sender.Send(sel("color")).Send(sel("colorUsingColorSpace:"), class("NSColorSpace").Send(sel("sRGBColorSpace")))
+	if c == 0 {
+		return
+	}
+	comp := func(name string) uint8 {
+		v := objc.Send[float64](c, sel(name))
+		return uint8(min(max(v, 0), 1)*255 + 0.5)
+	}
+	colorChanged(gfx.Color{R: comp("redComponent"), G: comp("greenComponent"), B: comp("blueComponent"), A: comp("alphaComponent")})
+}

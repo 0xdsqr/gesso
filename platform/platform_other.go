@@ -52,3 +52,15 @@ func SecretSet(string, string, []byte) error { return errors.ErrUnsupported }
 func SecretGet(string, string) ([]byte, error) { return nil, errors.ErrUnsupported }
 
 func SecretDelete(string, string) error { return errors.ErrUnsupported }
+
+func (*Window) OpenFile(_ OpenOptions, done func([]string)) { done(nil) }
+
+func (*Window) SaveFile(_ SaveOptions, done func(string)) { done("") }
+
+func (*Window) Alert(_ AlertOptions, done func(int)) {
+	if done != nil {
+		done(-1)
+	}
+}
+
+func (*Window) PickColor(gfx.Color, func(gfx.Color)) {}
