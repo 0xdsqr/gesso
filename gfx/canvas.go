@@ -5,7 +5,7 @@ import (
 	"image"
 	"math"
 
-	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/gesso/geom"
 )
 
 type Canvas struct {

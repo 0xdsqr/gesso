@@ -4,10 +4,10 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
-	"github.com/0xdsqr/vellum/text"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/text"
 )
 
 type TextField struct {

@@ -82,7 +82,7 @@ func FallbackMono() *Font {
 }
 
 func SystemUI() *Font {
-	override := os.Getenv("VELLUM_FONT")
+	override := os.Getenv("GESSO_FONT")
 	return sharedFont("ui:"+override, func() *Font {
 		if f := first(override, systemUIPaths); f != nil {
 			return f
@@ -92,7 +92,7 @@ func SystemUI() *Font {
 }
 
 func SystemMono() *Font {
-	override := os.Getenv("VELLUM_MONO_FONT")
+	override := os.Getenv("GESSO_MONO_FONT")
 	return sharedFont("mono:"+override, func() *Font {
 		if f := first(override, systemMonoPaths); f != nil {
 			return f

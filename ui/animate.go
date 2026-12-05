@@ -3,7 +3,7 @@ package ui
 import (
 	"time"
 
-	"github.com/0xdsqr/vellum/anim"
+	"github.com/0xdsqr/gesso/anim"
 )
 
 type animEntry struct {

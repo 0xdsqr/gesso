@@ -3,9 +3,9 @@ package widget
 import (
 	"time"
 
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/ui"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/ui"
 )
 
 const toggleFor = 140 * time.Millisecond

@@ -1,10 +1,10 @@
 package widget
 
 import (
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
-	"github.com/0xdsqr/vellum/ui"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/ui"
 )
 
 type Kind uint8

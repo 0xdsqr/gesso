@@ -1,6 +1,6 @@
 { lib, buildGoModule }:
 buildGoModule {
-  pname = "vellum";
+  pname = "gesso";
   version = "0.0.0";
 
   src = lib.fileset.toSource {

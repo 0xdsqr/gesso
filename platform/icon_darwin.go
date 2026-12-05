@@ -3,7 +3,7 @@ package platform
 import (
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/0xdsqr/vellum/gfx"
+	"github.com/0xdsqr/gesso/gfx"
 )
 
 func Bundled() bool {

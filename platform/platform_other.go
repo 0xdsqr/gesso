@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
 )
 
 func Run(Options) error {

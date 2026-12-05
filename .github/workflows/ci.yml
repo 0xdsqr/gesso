@@ -43,7 +43,7 @@ jobs:
           {
             echo '```'
             nix run .#launchbench
-            LAUNCH_BIN="$(nix build .#vellum --print-out-paths)/bin/rows" nix run .#launchbench
+            LAUNCH_BIN="$(nix build .#gesso --print-out-paths)/bin/rows" nix run .#launchbench
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run benchmarks

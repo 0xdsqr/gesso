@@ -1,8 +1,8 @@
 package widget
 
 import (
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
 )
 
 func CheckIcon(c *gfx.Canvas, r geom.Rect, col gfx.Color) {

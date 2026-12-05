@@ -6,8 +6,8 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/input"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/input"
 )
 
 const (

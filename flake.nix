@@ -1,5 +1,5 @@
 {
-  description = "vellum: a fast, pure Go UI library";
+  description = "gesso: a fast, pure Go UI library";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -39,7 +39,7 @@
         { pkgs, ... }:
         {
           benchstat = pkgs.callPackage ./nix/benchstat.nix { };
-          vellum = pkgs.callPackage ./nix/go.nix { };
+          gesso = pkgs.callPackage ./nix/go.nix { };
         }
       );
 
@@ -61,7 +61,7 @@
             forDarwin (
               { pkgs, system }:
               let
-                bin = "${self.packages.${system}.vellum}/bin";
+                bin = "${self.packages.${system}.gesso}/bin";
               in
               {
                 gallery = {
@@ -104,7 +104,7 @@
         { pkgs, system }:
         {
           formatting = (treefmtFor pkgs).config.build.check self;
-          inherit (self.packages.${system}) benchstat vellum;
+          inherit (self.packages.${system}) benchstat gesso;
         }
       );
     };

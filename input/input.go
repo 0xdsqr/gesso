@@ -1,6 +1,6 @@
 package input
 
-import "github.com/0xdsqr/vellum/geom"
+import "github.com/0xdsqr/gesso/geom"
 
 type Kind uint8
 

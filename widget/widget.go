@@ -1,7 +1,7 @@
 package widget
 
 import (
-	"github.com/0xdsqr/vellum/gfx"
+	"github.com/0xdsqr/gesso/gfx"
 )
 
 func over(bg, layer gfx.Color) gfx.Color {

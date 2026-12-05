@@ -3,8 +3,8 @@ package ui
 import (
 	"strings"
 
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
 )
 
 const ellipsis = "…"

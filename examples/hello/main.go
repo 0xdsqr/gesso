@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
-	"github.com/0xdsqr/vellum/perf"
-	"github.com/0xdsqr/vellum/platform"
-	"github.com/0xdsqr/vellum/text"
-	"github.com/0xdsqr/vellum/theme"
-	"github.com/0xdsqr/vellum/ui"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/perf"
+	"github.com/0xdsqr/gesso/platform"
+	"github.com/0xdsqr/gesso/text"
+	"github.com/0xdsqr/gesso/theme"
+	"github.com/0xdsqr/gesso/ui"
 )
 
 func main() {
@@ -35,7 +35,7 @@ func main() {
 		return ui.Col(
 			ui.Row().H(52).DragWindow(),
 			ui.Col(
-				ui.Label("Hello, vellum", title, t.Color.Text),
+				ui.Label("Hello, gesso", title, t.Color.Text),
 				ui.Label(fmt.Sprintf("Clicked %d times", clicks), t.Type.Body, t.Color.TextMuted),
 				ui.Row(ui.Label("Click me", t.Type.Strong, t.Color.TextOnAccent)).Key("button").H(34).Pad(geom.Sym(0, t.Space.L)).Align(ui.Center).Radius(t.Radius.L).Bg(button).
 					OnClick(func() { clicks++ }),

@@ -9,14 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
-	"github.com/0xdsqr/vellum/perf"
-	"github.com/0xdsqr/vellum/platform"
-	"github.com/0xdsqr/vellum/theme"
-	"github.com/0xdsqr/vellum/ui"
-	"github.com/0xdsqr/vellum/widget"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/perf"
+	"github.com/0xdsqr/gesso/platform"
+	"github.com/0xdsqr/gesso/theme"
+	"github.com/0xdsqr/gesso/ui"
+	"github.com/0xdsqr/gesso/widget"
 )
 
 type state struct {

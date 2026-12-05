@@ -6,7 +6,7 @@ import (
 
 	"golang.org/x/image/vector"
 
-	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/gesso/geom"
 )
 
 type Path struct {

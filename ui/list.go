@@ -3,7 +3,7 @@ package ui
 import (
 	"math"
 
-	"github.com/0xdsqr/vellum/geom"
+	"github.com/0xdsqr/gesso/geom"
 )
 
 type listSpec struct {

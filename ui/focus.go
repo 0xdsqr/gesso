@@ -1,9 +1,9 @@
 package ui
 
 import (
-	"github.com/0xdsqr/vellum/geom"
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
 )
 
 func (cx *Ctx) Focused(key string) bool { return key != "" && cx.r.focus == key }

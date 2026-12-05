@@ -1,6 +1,6 @@
 package ui
 
-import "github.com/0xdsqr/vellum/geom"
+import "github.com/0xdsqr/gesso/geom"
 
 func (n *Node) Layout(size geom.Size) {
 	n.forget()

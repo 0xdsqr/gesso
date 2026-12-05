@@ -9,9 +9,9 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
-	"github.com/0xdsqr/vellum/gfx"
-	"github.com/0xdsqr/vellum/input"
-	"github.com/0xdsqr/vellum/perf"
+	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/perf"
 )
 
 func init() {
@@ -102,7 +102,7 @@ func OpenWindow(o WindowOptions) *Window {
 	ns.Send(sel("setAppearance:"), appearance(!o.Light))
 	if o.TallTitleBar {
 
-		tb := class("NSToolbar").Send(sel("alloc")).Send(sel("initWithIdentifier:"), nsString("vellum"))
+		tb := class("NSToolbar").Send(sel("alloc")).Send(sel("initWithIdentifier:"), nsString("gesso"))
 		ns.Send(sel("setToolbar:"), tb)
 		tb.Send(sel("release"))
 		ns.Send(sel("setToolbarStyle:"), nsToolbarStyleUnified)
