@@ -24,7 +24,8 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Drag and drop.** Drag nodes within a window with a floating preview and hover feedback, and accept files and text dropped from other apps.
 - [x] **Partial repaint.** Each frame fingerprints what it paints and repaints only the regions that changed, and a window that changed nothing skips presenting. Custom drawings opt in with `Version`; without one they repaint every frame.
 - [x] **Input methods.** Japanese, Chinese and other composed input, accent keys and the emoji picker through macOS input methods, with composing text underlined in place and the candidate window at the caret.
-- [ ] **Text shaping.** Font fallback chains, emoji and colour glyphs, ligatures, and right-to-left scripts.
+- [x] **Font fallback.** Characters missing from the UI font come from system fonts for Chinese, Japanese, Korean, Arabic, Hebrew, Thai, Indic scripts and symbols, loaded only when first needed.
+- [ ] **Text shaping.** Colour emoji, ligatures, combining marks, and right-to-left scripts.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
 - [ ] **Drag out.** Drag files and text from the app into other apps.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
