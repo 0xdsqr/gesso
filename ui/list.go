@@ -14,8 +14,14 @@ type listSpec struct {
 }
 
 func List(count int, rowHeight float32, row func(i int) *Node) *Node {
-	n := &Node{axis: Vertical, scroll: true, clip: true}
-	n.list = &listSpec{count: max(count, 0), rowH: max(rowHeight, 1), row: row}
+	n := newNode()
+	n.axis, n.scroll, n.clip = Vertical, true, true
+	if building != nil {
+		n.list = building.lists.one()
+	} else {
+		n.list = &listSpec{}
+	}
+	*n.list = listSpec{count: max(count, 0), rowH: max(rowHeight, 1), row: row}
 	return n
 }
 
@@ -42,7 +48,7 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 		if c == nil {
 			continue
 		}
-		n.children = append(n.children, c)
+		n.Add(c)
 		c.forget()
 		c.place(geom.Rect{X: inner.X, Y: inner.Y - off + float32(i)*step, W: inner.W, H: l.rowH}, offsets)
 	}

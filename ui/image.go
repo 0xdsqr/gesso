@@ -15,7 +15,7 @@ const (
 )
 
 func Image(img *gfx.Image, fit Fit) *Node {
-	n := &Node{}
+	n := newNode()
 	if img == nil {
 		return n
 	}
@@ -45,7 +45,8 @@ func contain(box geom.Rect, w, h float32) geom.Rect {
 }
 
 func Icon(ic *svg.Icon, size float32, col gfx.Color) *Node {
-	n := &Node{width: size, height: size}
+	n := newNode()
+	n.width, n.height = size, size
 	if ic == nil {
 		return n
 	}

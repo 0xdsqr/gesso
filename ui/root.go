@@ -10,11 +10,13 @@ import (
 )
 
 type Root struct {
-	view  func(*Ctx) *Node
-	cx    Ctx
-	theme *theme.Theme
-	tree  *Node
-	size  geom.Size
+	view   func(*Ctx) *Node
+	cx     Ctx
+	arenas [2]arena
+	flip   int
+	theme  *theme.Theme
+	tree   *Node
+	size   geom.Size
 
 	pointer    geom.Point
 	hasPointer bool
@@ -64,7 +66,7 @@ func (r *Root) SetTheme(t *theme.Theme) { r.theme = t }
 func (r *Root) Theme() *theme.Theme { return r.cx.Theme() }
 
 func NewRoot(view func(*Ctx) *Node) *Root {
-	r := &Root{view: view, scroll: scrollOffsets{}}
+	r := &Root{view: view, scroll: scrollOffsets{}, arenas: newArenas()}
 	r.cx.r = r
 	return r
 }
@@ -251,11 +253,18 @@ func (r *Root) ScrollOffset(key string) float32 { return r.scroll[key] }
 func (r *Root) SetScrollOffset(key string, off float32) { r.scroll[key] = off }
 
 func (r *Root) build() {
+	prev := building
+	a := &r.arenas[r.flip]
+	r.flip ^= 1
+	a.reset()
+	building = a
 	r.reqs = r.reqs[:0]
 	r.tree = r.view(&r.cx)
 	r.tree.forget()
 	r.tree.place(geom.Rect{W: r.size.W, H: r.size.H}, r.scroll)
 	r.placeLayers()
+	a.finish()
+	building = prev
 }
 
 func (r *Root) setHover(n *Node) bool {

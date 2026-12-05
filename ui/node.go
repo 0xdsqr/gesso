@@ -71,22 +71,40 @@ type Node struct {
 	hasH   bool
 }
 
-func Col(children ...*Node) *Node { return &Node{axis: Vertical, children: children} }
+func Col(children ...*Node) *Node { return container(Vertical, children) }
 
-func Row(children ...*Node) *Node { return &Node{axis: Horizontal, children: children} }
+func Row(children ...*Node) *Node { return container(Horizontal, children) }
 
-func Stack(children ...*Node) *Node { return &Node{axis: Layered, children: children} }
+func Stack(children ...*Node) *Node { return container(Layered, children) }
 
-func Draw(fn func(c *gfx.Canvas, r geom.Rect)) *Node { return &Node{draw: fn} }
+func container(axis Axis, children []*Node) *Node {
+	n := newNode()
+	n.axis, n.children = axis, kids(children)
+	return n
+}
 
-func Spacer() *Node { return &Node{grow: 1} }
+func Draw(fn func(c *gfx.Canvas, r geom.Rect)) *Node {
+	n := newNode()
+	n.draw = fn
+	return n
+}
+
+func Spacer() *Node {
+	n := newNode()
+	n.grow = 1
+	return n
+}
 
 func Label(s string, face *text.Face, col gfx.Color) *Node {
-	return &Node{label: s, face: face, fg: col}
+	n := newNode()
+	n.label, n.face, n.fg = s, face, col
+	return n
 }
 
 func Text(s string, face *text.Face, col gfx.Color) *Node {
-	return &Node{label: s, face: face, fg: col, wrap: true}
+	n := Label(s, face, col)
+	n.wrap = true
+	return n
 }
 
 func (n *Node) Pre() *Node { n.pre = true; return n }
@@ -147,7 +165,11 @@ type shortcut struct {
 
 func (n *Node) extra() *nodeExt {
 	if n.ext == nil {
-		n.ext = &nodeExt{}
+		if building != nil {
+			n.ext = building.exts.one()
+		} else {
+			n.ext = &nodeExt{}
+		}
 	}
 	return n.ext
 }
@@ -190,7 +212,15 @@ func (n *Node) Offset(dx, dy float32) *Node { n.offset = geom.Point{X: dx, Y: dy
 
 func (n *Node) DragWindow() *Node { n.drag = true; return n }
 
-func (n *Node) Add(children ...*Node) *Node { n.children = append(n.children, children...); return n }
+func (n *Node) Add(children ...*Node) *Node {
+	if need := len(n.children) + len(children); need > cap(n.children) {
+		s := newKids(max(need, 2*cap(n.children), 4))
+		copy(s, n.children)
+		n.children = s[:len(n.children)]
+	}
+	n.children = append(n.children, children...)
+	return n
+}
 
 func (n *Node) Frame() geom.Rect { return n.frame }
 
