@@ -61,6 +61,9 @@ type TextField struct {
 	dragLo    int
 	dragHi    int
 	hasCarets bool
+	markAt    int
+	markLen   int
+	caret     geom.Rect
 }
 
 type span struct{ start, end int }
@@ -77,9 +80,44 @@ type Clipboard struct {
 	Set func(string)
 }
 
-func (f *TextField) Text() string { return string(f.text) }
+func (f *TextField) Text() string {
+	if f.markLen > 0 {
+		return string(f.text[:f.markAt]) + string(f.text[f.markAt+f.markLen:])
+	}
+	return string(f.text)
+}
+
+func (f *TextField) Composing() bool { return f.markLen > 0 }
+
+func (f *TextField) compose(s string) {
+	if f.markLen == 0 {
+		if lo, hi := f.Selection(); lo != hi {
+			f.coalesce = editNone
+			f.edit(editNone, lo, hi, nil)
+		}
+		f.markAt = f.cursor
+	} else {
+		f.text = slices.Delete(f.text, f.markAt, f.markAt+f.markLen)
+	}
+	r := []rune(f.clean(s))
+	f.text = slices.Insert(f.text, f.markAt, r...)
+	f.markLen = len(r)
+	f.cursor = f.markAt + len(r)
+	f.anchor = f.cursor
+	f.rev++
+}
+
+func (f *TextField) unmark() {
+	if f.markLen == 0 {
+		return
+	}
+	f.text = slices.Delete(f.text, f.markAt, f.markAt+f.markLen)
+	f.cursor, f.anchor, f.markLen = f.markAt, f.markAt, 0
+	f.rev++
+}
 
 func (f *TextField) SetText(s string) {
+	f.markLen = 0
 	f.text = []rune(s)
 	f.cursor, f.anchor = len(f.text), len(f.text)
 	f.undo, f.redo = f.undo[:0], f.redo[:0]
@@ -197,9 +235,14 @@ func (f *TextField) clean(s string) string {
 }
 
 func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
+	if ev.Kind == input.Compose {
+		f.compose(ev.Text)
+		return true, false
+	}
 	if ev.Kind != input.KeyDown {
 		return false, false
 	}
+	f.unmark()
 	cmd := ev.Mods&input.Command != 0
 	opt := ev.Mods&input.Option != 0
 	shift := ev.Mods&input.Shift != 0
@@ -568,6 +611,7 @@ func (f *TextField) prepare(face *text.Face, mask rune) {
 
 func (f *TextField) version(st TextFieldStyle, placeholder string, focused bool) uint64 {
 	h := Mix(uint64(f.rev), uint64(f.cursor)<<32|uint64(f.anchor))
+	h = Mix(h, uint64(f.markAt)<<32|uint64(f.markLen))
 	h = Mix(h, uint64(uintptrOf(st.Face))|uint64(st.Mask)<<48)
 	if focused {
 		h = Mix(h, 1)
@@ -609,11 +653,16 @@ func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *N
 		if n > 0 {
 			st.Face.Draw(c, f.shown, geom.Point{X: x0, Y: y + m.Ascent}, st.Text)
 		}
+		if f.markLen > 0 {
+			a, b := f.carets[f.markAt], f.carets[f.markAt+f.markLen]
+			c.FillRect(geom.Rect{X: x0 + a, Y: y + m.Ascent + 2, W: b - a, H: 1}, st.Text)
+		}
+		f.caret = geom.Rect{X: x0 + f.carets[f.cursor], Y: y, W: 1.5, H: m.LineHeight}
 		if focused && lo == hi {
 			c.FillRect(geom.Rect{X: x0 + f.carets[f.cursor], Y: y + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 		}
 		c.PopClip()
-	}).H(m.LineHeight).Cursor(input.CursorText).Version(ver)
+	}).H(m.LineHeight).Cursor(input.CursorText).Version(ver).textInput(f)
 }
 
 func (f *TextField) wrap(face *text.Face, width float32) {
@@ -693,11 +742,19 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 			if lb := f.lineBytes[i]; lb.end > lb.start {
 				st.Face.Draw(c, f.shown[lb.start:lb.end], geom.Point{X: r.X, Y: y + off + m.Ascent}, st.Text)
 			}
+			if f.markLen > 0 {
+				if a, b := max(f.markAt, sp.start), min(f.markAt+f.markLen, sp.end); a < b {
+					c.FillRect(geom.Rect{X: r.X + f.carets[a] - base, Y: y + off + m.Ascent + 2, W: f.carets[b] - f.carets[a], H: 1}, st.Text)
+				}
+			}
+			if i == caret {
+				f.caret = geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off, W: 1.5, H: m.LineHeight}
+			}
 			if focused && lo == hi && i == caret {
 				c.FillRect(geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 			}
 		}
-	}).Cursor(input.CursorText).Version(ver)
+	}).Cursor(input.CursorText).Version(ver).textInput(f)
 	height := func(w float32) float32 {
 		f.wrap(st.Face, w)
 		return float32(max(len(f.lines), minLines)) * lineHeight
@@ -706,4 +763,36 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 		return node.W(width).H(height(width))
 	}
 	return node.HeightFor(height)
+}
+
+func (n *Node) textInput(f *TextField) *Node {
+	n.extra().field = f
+	return n
+}
+
+func (n *Node) field() *TextField {
+	if n.ext != nil && n.ext.field != nil {
+		return n.ext.field
+	}
+	for _, c := range n.children {
+		if f := c.field(); f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+func (r *Root) TextInput() (active bool, caret geom.Rect) {
+	if r.focus == "" || r.tree == nil {
+		return false, geom.Rect{}
+	}
+	n := r.find(r.focus)
+	if n == nil {
+		return false, geom.Rect{}
+	}
+	f := n.field()
+	if f == nil {
+		return false, geom.Rect{}
+	}
+	return true, f.caret
 }

@@ -243,7 +243,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 			}
 		}
 		return true, true
-	case input.KeyDown:
+	case input.KeyDown, input.Compose:
 		return r.key(ev)
 	case input.Scroll:
 		n := r.top(ev.Pos).scrollAt(ev.Pos)

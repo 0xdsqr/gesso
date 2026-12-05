@@ -160,6 +160,7 @@ type nodeExt struct {
 	onDrop     func(d Drop)
 	version    uint64
 	versioned  bool
+	field      *TextField
 	onKey      func(input.Event) bool
 	shortcuts  []shortcut
 }
