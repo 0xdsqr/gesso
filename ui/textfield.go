@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"slices"
 	"strings"
+	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
@@ -10,27 +13,63 @@ import (
 	"github.com/0xdsqr/gesso/text"
 )
 
+const (
+	maxUndo     = 200
+	coalesceFor = time.Second
+)
+
+type editKind uint8
+
+const (
+	editNone editKind = iota
+	editType
+	editDelete
+)
+
 type TextField struct {
 	Multiline bool
 
 	NoCopy bool
 
-	text      []rune
-	cursor    int
-	selectAll bool
+	text   []rune
+	cursor int
+	anchor int
+	rev    uint32
 
-	area     []span
-	areaFace *text.Face
+	undo     []change
+	redo     []change
+	coalesce editKind
+	editAt   time.Time
+
+	goal    float32
+	hasGoal bool
+	scrollX float32
+	rect    geom.Rect
+
+	face      *text.Face
+	mask      rune
+	shownRev  uint32
+	shown     string
+	carets    []float32
+	wrapW     float32
+	wrapRev   uint32
+	wrapFace  *text.Face
+	lines     []span
+	lineBytes []span
+	lineH     float32
+	unit      int
+	dragLo    int
+	dragHi    int
+	hasCarets bool
 }
 
 type span struct{ start, end int }
 
-func (f *TextField) Text() string { return string(f.text) }
-
-func (f *TextField) SetText(s string) {
-	f.text = []rune(s)
-	f.cursor = len(f.text)
-	f.selectAll = false
+type change struct {
+	at       int
+	old, ins []rune
+	before   [2]int
+	after    [2]int
 }
 
 type Clipboard struct {
@@ -38,133 +77,289 @@ type Clipboard struct {
 	Set func(string)
 }
 
+func (f *TextField) Text() string { return string(f.text) }
+
+func (f *TextField) SetText(s string) {
+	f.text = []rune(s)
+	f.cursor, f.anchor = len(f.text), len(f.text)
+	f.undo, f.redo = f.undo[:0], f.redo[:0]
+	f.coalesce, f.scrollX = editNone, 0
+	f.rev++
+}
+
+func (f *TextField) Selection() (start, end int) {
+	return min(f.cursor, f.anchor), max(f.cursor, f.anchor)
+}
+
+func (f *TextField) Select(anchor, cursor int) {
+	f.anchor = min(max(anchor, 0), len(f.text))
+	f.cursor = min(max(cursor, 0), len(f.text))
+	f.coalesce = editNone
+}
+
+func (f *TextField) SelectAll() { f.Select(0, len(f.text)) }
+
+func (f *TextField) SelectedText() string {
+	lo, hi := f.Selection()
+	return string(f.text[lo:hi])
+}
+
+func (f *TextField) CanUndo() bool { return len(f.undo) > 0 }
+
+func (f *TextField) CanRedo() bool { return len(f.redo) > 0 }
+
+func (f *TextField) Undo() bool { return f.restore(&f.undo, &f.redo, true) }
+
+func (f *TextField) Redo() bool { return f.restore(&f.redo, &f.undo, false) }
+
+func (f *TextField) Insert(s string) bool {
+	f.coalesce = editNone
+	return f.replace(editNone, []rune(f.clean(s)))
+}
+
+func (f *TextField) restore(from, to *[]change, undo bool) bool {
+	if len(*from) == 0 {
+		return false
+	}
+	c := (*from)[len(*from)-1]
+	*from = (*from)[:len(*from)-1]
+	if undo {
+		f.text = slices.Replace(f.text, c.at, c.at+len(c.ins), c.old...)
+		f.anchor, f.cursor = c.before[0], c.before[1]
+	} else {
+		f.text = slices.Replace(f.text, c.at, c.at+len(c.old), c.ins...)
+		f.anchor, f.cursor = c.after[0], c.after[1]
+	}
+	*to = append(*to, c)
+	f.coalesce = editNone
+	f.rev++
+	return true
+}
+
+func (f *TextField) edit(kind editKind, lo, hi int, ins []rune) bool {
+	if lo == hi && len(ins) == 0 {
+		return false
+	}
+	now := time.Now()
+	removed := f.text[lo:hi]
+	merged := false
+	if kind != editNone && kind == f.coalesce && now.Sub(f.editAt) <= coalesceFor && len(f.undo) > 0 {
+		last := &f.undo[len(f.undo)-1]
+		merged = true
+		switch {
+		case kind == editType && lo == hi && last.at+len(last.ins) == lo:
+			last.ins = append(last.ins, ins...)
+		case kind == editDelete && len(ins) == 0 && len(last.ins) == 0 && hi == last.at:
+			last.old = append(slices.Clone(removed), last.old...)
+			last.at = lo
+		case kind == editDelete && len(ins) == 0 && len(last.ins) == 0 && lo == last.at:
+			last.old = append(last.old, removed...)
+		default:
+			merged = false
+		}
+	}
+	if !merged {
+		if len(f.undo) >= maxUndo {
+			f.undo = append(f.undo[:0], f.undo[maxUndo/4:]...)
+		}
+		f.undo = append(f.undo, change{at: lo, old: slices.Clone(removed), ins: slices.Clone(ins), before: [2]int{f.anchor, f.cursor}})
+	}
+	f.redo = f.redo[:0]
+	f.coalesce, f.editAt = kind, now
+	f.text = slices.Replace(f.text, lo, hi, ins...)
+	f.cursor = lo + len(ins)
+	f.anchor = f.cursor
+	f.undo[len(f.undo)-1].after = [2]int{f.anchor, f.cursor}
+	f.rev++
+	return true
+}
+
+func (f *TextField) replace(kind editKind, ins []rune) bool {
+	lo, hi := f.Selection()
+	if lo != hi {
+		f.coalesce = editNone
+	}
+	return f.edit(kind, lo, hi, ins)
+}
+
+func (f *TextField) clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\r':
+			return -1
+		case r == '\n' && f.Multiline:
+			return r
+		case r == '\n' || r == '\t':
+			return ' '
+		}
+		return r
+	}, strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
 func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 	if ev.Kind != input.KeyDown {
 		return false, false
 	}
-	cmd, opt := ev.Mods&input.Command != 0, ev.Mods&input.Option != 0
-	all := f.selectAll
-	f.selectAll = false
+	cmd := ev.Mods&input.Command != 0
+	opt := ev.Mods&input.Option != 0
+	shift := ev.Mods&input.Shift != 0
+	ctrl := ev.Mods&input.Control != 0
+	goal, hasGoal := f.goal, f.hasGoal
+	f.hasGoal = false
 	switch {
+	case cmd && ev.Key == 'z' && shift:
+		return true, f.Redo()
+	case cmd && ev.Key == 'z':
+		return true, f.Undo()
 	case cmd && ev.Key == 'a':
-		f.selectAll = true
+		f.SelectAll()
 		return true, false
-	case cmd && ev.Key == 'c' && f.NoCopy:
-		return true, false
-	case cmd && ev.Key == 'c':
+	case cmd && (ev.Key == 'c' || ev.Key == 'x'):
+		lo, hi := f.Selection()
+		if f.NoCopy || lo == hi {
+			return true, false
+		}
 		if cb.Set != nil {
-			cb.Set(string(f.text))
+			cb.Set(string(f.text[lo:hi]))
+		}
+		if ev.Key == 'x' {
+			f.coalesce = editNone
+			return true, f.edit(editNone, lo, hi, nil)
 		}
 		return true, false
 	case cmd && ev.Key == 'v':
 		if cb.Get == nil {
 			return true, false
 		}
-		paste := strings.Map(func(r rune) rune {
-			switch {
-			case r == '\r':
-				return -1
-			case r == '\n' && f.Multiline:
-				return r
-			case r == '\n' || r == '\t':
-				return ' '
-			}
-			return r
-		}, strings.ReplaceAll(cb.Get(), "\r\n", "\n"))
-		if all {
-			f.text, f.cursor = nil, 0
-		}
-		return true, f.insert(paste)
+		return true, f.Insert(cb.Get())
 	case ev.Key == input.KeyEnter && f.Multiline && !cmd:
-		if all {
-			f.text, f.cursor = nil, 0
-		}
-		return true, f.insert("\n")
+		return true, f.replace(editType, []rune{'\n'})
 	case ev.Key == input.KeyEnter || ev.Key == input.KeyEscape || ev.Key == input.KeyTab:
 		return false, false
-	case f.Multiline && (ev.Key == input.KeyArrowUp || ev.Key == input.KeyArrowDown) && !cmd:
-		dir := -1
-		if ev.Key == input.KeyArrowDown {
-			dir = 1
+	case ev.Key == input.KeyBackspace || ctrl && ev.Key == 'h':
+		lo, hi := f.Selection()
+		if lo == hi {
+			switch {
+			case cmd:
+				lo = f.lineStart(f.cursor)
+			case opt:
+				lo = f.wordLeft(f.cursor)
+			default:
+				lo = max(f.cursor-1, 0)
+			}
 		}
-		f.cursor = f.lineMove(dir)
+		return true, f.edit(editDelete, lo, hi, nil)
+	case ev.Key == input.KeyDelete || ctrl && (ev.Key == 'd' || ev.Key == 'k'):
+		lo, hi := f.Selection()
+		if lo == hi {
+			switch {
+			case cmd || ctrl && ev.Key == 'k':
+				hi = f.lineEnd(f.cursor)
+			case opt:
+				hi = f.wordRight(f.cursor)
+			default:
+				hi = min(f.cursor+1, len(f.text))
+			}
+		}
+		return true, f.edit(editDelete, lo, hi, nil)
+	case ctrl && emacsKey(ev.Key) != 0:
+		k := emacsKey(ev.Key)
+		f.move(k, k == input.KeyHome || k == input.KeyEnd, false, shift, goal, hasGoal)
 		return true, false
-	case ev.Key == input.KeyBackspace:
-		if all {
-			had := len(f.text) > 0
-			f.text, f.cursor = nil, 0
-			return true, had
-		}
-		from := f.cursor - 1
-		switch {
-		case cmd:
-			from = 0
-		case opt:
-			from = f.wordLeft()
-		}
-		return true, f.delete(max(from, 0), f.cursor)
-	case ev.Key == input.KeyDelete:
-		to := f.cursor + 1
-		if opt {
-			to = f.wordRight()
-		}
-		return true, f.delete(f.cursor, min(to, len(f.text)))
-	case ev.Key == input.KeyArrowLeft:
-		switch {
-		case cmd:
-			f.cursor = 0
-		case opt:
-			f.cursor = f.wordLeft()
-		default:
-			f.cursor = max(f.cursor-1, 0)
-		}
+	case ev.Key >= input.KeyArrowUp && ev.Key <= input.KeyEnd:
+		f.move(ev.Key, cmd, opt, shift, goal, hasGoal)
 		return true, false
-	case ev.Key == input.KeyArrowRight:
-		switch {
-		case cmd:
-			f.cursor = len(f.text)
-		case opt:
-			f.cursor = f.wordRight()
-		default:
-			f.cursor = min(f.cursor+1, len(f.text))
-		}
-		return true, false
-	case ev.Key == input.KeyHome || ev.Key == input.KeyArrowUp:
-		f.cursor = 0
-		return true, false
-	case ev.Key == input.KeyEnd || ev.Key == input.KeyArrowDown:
-		f.cursor = len(f.text)
-		return true, false
-	case ev.Text != "":
-		if all {
-			f.text, f.cursor = nil, 0
-		}
-		return true, f.insert(ev.Text)
+	case ev.Text != "" && !cmd && !ctrl:
+		return true, f.replace(editType, []rune(f.clean(ev.Text)))
 	}
 	return false, false
 }
 
-func (f *TextField) insert(s string) bool {
-	r := []rune(s)
-	if len(r) == 0 {
-		return false
+func emacsKey(k input.Key) input.Key {
+	switch k {
+	case 'a':
+		return input.KeyHome
+	case 'e':
+		return input.KeyEnd
+	case 'b':
+		return input.KeyArrowLeft
+	case 'f':
+		return input.KeyArrowRight
+	case 'p':
+		return input.KeyArrowUp
+	case 'n':
+		return input.KeyArrowDown
 	}
-	f.text = append(f.text[:f.cursor], append(r, f.text[f.cursor:]...)...)
-	f.cursor += len(r)
-	return true
+	return 0
 }
 
-func (f *TextField) delete(from, to int) bool {
-	if from >= to {
-		return false
+func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoal bool) {
+	lo, hi := f.Selection()
+	collapse := lo != hi && !shift
+	to := f.cursor
+	switch k {
+	case input.KeyArrowLeft:
+		switch {
+		case cmd:
+			to = f.lineStart(f.cursor)
+		case opt:
+			to = f.wordLeft(f.cursor)
+		case collapse:
+			to = lo
+		default:
+			to = max(f.cursor-1, 0)
+		}
+	case input.KeyArrowRight:
+		switch {
+		case cmd:
+			to = f.lineEnd(f.cursor)
+		case opt:
+			to = f.wordRight(f.cursor)
+		case collapse:
+			to = hi
+		default:
+			to = min(f.cursor+1, len(f.text))
+		}
+	case input.KeyArrowUp, input.KeyArrowDown:
+		dir := 1
+		if k == input.KeyArrowUp {
+			dir = -1
+		}
+		switch {
+		case f.Multiline && !cmd:
+			from := f.cursor
+			if collapse {
+				from = lo
+				if dir > 0 {
+					from = hi
+				}
+			}
+			to, f.goal = f.vertical(from, dir, goal, hasGoal)
+			f.hasGoal = true
+		case dir < 0:
+			to = 0
+		default:
+			to = len(f.text)
+		}
+	case input.KeyHome:
+		to = 0
+		if cmd {
+			to = f.lineStart(f.cursor)
+		}
+	case input.KeyEnd:
+		to = len(f.text)
+		if cmd {
+			to = f.lineEnd(f.cursor)
+		}
 	}
-	f.text = append(f.text[:from], f.text[to:]...)
-	f.cursor = from
-	return true
+	f.cursor = to
+	if !shift {
+		f.anchor = to
+	}
+	f.coalesce = editNone
 }
 
-func (f *TextField) wordLeft() int {
-	i := f.cursor
+func (f *TextField) wordLeft(i int) int {
 	for i > 0 && !isWord(f.text[i-1]) {
 		i--
 	}
@@ -174,8 +369,7 @@ func (f *TextField) wordLeft() int {
 	return i
 }
 
-func (f *TextField) wordRight() int {
-	i := f.cursor
+func (f *TextField) wordRight(i int) int {
 	for i < len(f.text) && !isWord(f.text[i]) {
 		i++
 	}
@@ -185,7 +379,172 @@ func (f *TextField) wordRight() int {
 	return i
 }
 
-func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+func (f *TextField) wordAt(i int) (int, int) {
+	n := len(f.text)
+	switch {
+	case i < n && isWord(f.text[i]), i > 0 && isWord(f.text[i-1]):
+		lo, hi := i, i
+		for lo > 0 && isWord(f.text[lo-1]) {
+			lo--
+		}
+		for hi < n && isWord(f.text[hi]) {
+			hi++
+		}
+		return lo, hi
+	case i < n:
+		return i, i + 1
+	}
+	return i, i
+}
+
+func (f *TextField) lineAt(i int) (int, int) {
+	if !f.Multiline {
+		return 0, len(f.text)
+	}
+	lo, hi := i, i
+	for lo > 0 && f.text[lo-1] != '\n' {
+		lo--
+	}
+	for hi < len(f.text) && f.text[hi] != '\n' {
+		hi++
+	}
+	if hi < len(f.text) {
+		hi++
+	}
+	return lo, hi
+}
+
+func (f *TextField) line(i int) int {
+	l := 0
+	for j, sp := range f.lines {
+		if sp.start > i {
+			break
+		}
+		l = j
+	}
+	return l
+}
+
+func (f *TextField) lineStart(i int) int {
+	if !f.Multiline || len(f.lines) == 0 {
+		return 0
+	}
+	return f.lines[f.line(i)].start
+}
+
+func (f *TextField) lineEnd(i int) int {
+	if !f.Multiline || len(f.lines) == 0 {
+		return len(f.text)
+	}
+	return f.lineLast(f.line(i))
+}
+
+func (f *TextField) lineLast(l int) int {
+	sp := f.lines[l]
+	if l+1 < len(f.lines) && f.lines[l+1].start == sp.end && sp.end > sp.start {
+		return sp.end - 1
+	}
+	return sp.end
+}
+
+func (f *TextField) vertical(from, dir int, goal float32, hasGoal bool) (int, float32) {
+	if len(f.lines) == 0 || !f.hasCarets {
+		if dir < 0 {
+			return 0, 0
+		}
+		return len(f.text), 0
+	}
+	l := f.line(from)
+	if !hasGoal {
+		goal = f.carets[from] - f.carets[f.lines[l].start]
+	}
+	to := l + dir
+	switch {
+	case to < 0:
+		return 0, goal
+	case to >= len(f.lines):
+		return len(f.text), goal
+	}
+	sp := f.lines[to]
+	return nearest(f.carets, sp.start, f.lineLast(to), f.carets[sp.start]+goal), goal
+}
+
+func nearest(carets []float32, lo, hi int, x float32) int {
+	a, b := lo, hi
+	for a < b {
+		m := (a + b) / 2
+		if carets[m] < x {
+			a = m + 1
+		} else {
+			b = m
+		}
+	}
+	if a > lo && x-carets[a-1] < carets[a]-x {
+		return a - 1
+	}
+	return a
+}
+
+func (f *TextField) indexAt(p geom.Point) int {
+	if !f.hasCarets {
+		return f.cursor
+	}
+	if !f.Multiline {
+		return nearest(f.carets, 0, len(f.text), p.X-f.rect.X+f.scrollX)
+	}
+	if len(f.lines) == 0 || f.lineH <= 0 {
+		return 0
+	}
+	l := min(max(int((p.Y-f.rect.Y)/f.lineH), 0), len(f.lines)-1)
+	if p.Y < f.rect.Y {
+		return 0
+	}
+	sp := f.lines[l]
+	return nearest(f.carets, sp.start, f.lineLast(l), p.X-f.rect.X+f.carets[sp.start])
+}
+
+func (f *TextField) Pointer(ev input.Event) bool {
+	switch ev.Kind {
+	case input.MouseDown:
+		i := f.indexAt(ev.Pos)
+		f.hasGoal, f.coalesce = false, editNone
+		switch {
+		case ev.Mods&input.Shift != 0:
+			f.unit, f.dragLo, f.dragHi = 1, f.anchor, f.anchor
+			f.cursor = i
+		case ev.Clicks == 2:
+			lo, hi := f.wordAt(i)
+			f.unit, f.dragLo, f.dragHi = 2, lo, hi
+			f.anchor, f.cursor = lo, hi
+		case ev.Clicks >= 3:
+			lo, hi := f.lineAt(i)
+			f.unit, f.dragLo, f.dragHi = 3, lo, hi
+			f.anchor, f.cursor = lo, hi
+		default:
+			f.unit, f.dragLo, f.dragHi = 1, i, i
+			f.anchor, f.cursor = i, i
+		}
+		return true
+	case input.MouseMove:
+		i := f.indexAt(ev.Pos)
+		lo, hi := i, i
+		switch f.unit {
+		case 2:
+			lo, hi = f.wordAt(i)
+		case 3:
+			lo, hi = f.lineAt(i)
+		}
+		if lo < f.dragLo {
+			f.anchor, f.cursor = f.dragHi, lo
+		} else {
+			f.anchor, f.cursor = f.dragLo, max(hi, f.dragHi)
+		}
+		return true
+	}
+	return false
+}
+
+func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
 
 type TextFieldStyle struct {
 	Face                     *text.Face
@@ -194,126 +553,134 @@ type TextFieldStyle struct {
 	Mask                     rune
 }
 
-func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *Node {
-	txt := f.text
-	if st.Mask != 0 {
-		txt = []rune(strings.Repeat(string(st.Mask), len(f.text)))
+func (f *TextField) prepare(face *text.Face, mask rune) {
+	if f.hasCarets && f.shownRev == f.rev && f.face == face && f.mask == mask {
+		return
 	}
-	value, col := string(txt), st.Text
-	if len(f.text) == 0 {
-		value, col = placeholder, st.Placeholder
+	f.face, f.mask, f.shownRev, f.hasCarets = face, mask, f.rev, true
+	f.shown = string(f.text)
+	if mask != 0 {
+		f.shown = strings.Repeat(string(mask), len(f.text))
 	}
-	cursor, all := f.cursor, f.selectAll
-	return Stack(
-		Row(Label(value, st.Face, col)).Align(Center),
-		Draw(func(c *gfx.Canvas, r geom.Rect) {
-			if !focused {
-				return
-			}
-			m := st.Face.Metrics()
-			y := r.Y + (r.H-m.LineHeight)/2
-			if all && len(txt) > 0 {
-				c.FillRoundRect(geom.Rect{X: r.X, Y: y, W: st.Face.Measure(string(txt)), H: m.LineHeight}, 2, st.Selection)
-			}
-			x := r.X + st.Face.Measure(string(txt[:cursor]))
-			c.FillRect(geom.Rect{X: x, Y: y + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
-		}),
-	).Cursor(input.CursorText)
+	f.carets = face.Carets(f.shown, f.carets)
+	f.cursor, f.anchor = min(f.cursor, len(f.text)), min(f.anchor, len(f.text))
 }
 
-func wrapArea(txt []rune, face *text.Face, width float32) []span {
-	var out []span
+func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *Node {
+	f.prepare(st.Face, st.Mask)
+	m := st.Face.Metrics()
+	return Draw(func(c *gfx.Canvas, r geom.Rect) {
+		f.rect = r
+		y := r.Y + (r.H-m.LineHeight)/2
+		n := len(f.text)
+		if n == 0 {
+			st.Face.Draw(c, placeholder, geom.Point{X: r.X, Y: y + m.Ascent}, st.Placeholder)
+		}
+		if focused {
+			cx := f.carets[f.cursor]
+			if cx-f.scrollX > r.W-2 {
+				f.scrollX = cx - r.W + 2
+			}
+			if cx < f.scrollX {
+				f.scrollX = cx
+			}
+		}
+		f.scrollX = min(max(f.scrollX, 0), max(f.carets[n]-r.W+2, 0))
+		x0 := r.X - f.scrollX
+		c.PushClip(geom.Rect{X: r.X - 1, Y: r.Y, W: r.W + 2, H: r.H})
+		lo, hi := f.Selection()
+		if focused && lo != hi {
+			c.FillRect(geom.Rect{X: x0 + f.carets[lo], Y: y, W: f.carets[hi] - f.carets[lo], H: m.LineHeight}, st.Selection)
+		}
+		if n > 0 {
+			st.Face.Draw(c, f.shown, geom.Point{X: x0, Y: y + m.Ascent}, st.Text)
+		}
+		if focused && lo == hi {
+			c.FillRect(geom.Rect{X: x0 + f.carets[f.cursor], Y: y + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
+		}
+		c.PopClip()
+	}).H(m.LineHeight).Cursor(input.CursorText)
+}
+
+func (f *TextField) wrap(face *text.Face, width float32) {
+	f.prepare(face, 0)
+	if f.wrapRev == f.rev && f.wrapFace == face && f.wrapW == width && f.lines != nil {
+		return
+	}
+	f.wrapRev, f.wrapFace, f.wrapW = f.rev, face, width
+	f.lines = wrapArea(f.text, f.carets, width, f.lines[:0])
+	f.lineBytes = f.lineBytes[:0]
+	r, b := 0, 0
+	for _, sp := range f.lines {
+		for ; r < sp.start; r++ {
+			b += utf8.RuneLen(f.text[r])
+		}
+		bs := b
+		for ; r < sp.end; r++ {
+			b += utf8.RuneLen(f.text[r])
+		}
+		f.lineBytes = append(f.lineBytes, span{bs, b})
+	}
+}
+
+func wrapArea(txt []rune, carets []float32, width float32, out []span) []span {
 	start, lastSpace := 0, -1
-	var w float32
-	for i := 0; i < len(txt); i++ {
-		r := txt[i]
+	for i, r := range txt {
 		if r == '\n' {
 			out = append(out, span{start, i})
-			start, lastSpace, w = i+1, -1, 0
+			start, lastSpace = i+1, -1
 			continue
 		}
-		rw := face.Measure(string(r))
-		if w+rw > width && i > start {
+		if carets[i+1]-carets[start] > width && i > start {
 			brk := i
 			if lastSpace >= start {
 				brk = lastSpace + 1
 			}
 			out = append(out, span{start, brk})
 			start, lastSpace = brk, -1
-			w = face.Measure(string(txt[start:i]))
 		}
 		if r == ' ' {
 			lastSpace = i
 		}
-		w += rw
 	}
 	return append(out, span{start, len(txt)})
 }
 
-func (f *TextField) caretLine() int {
-	l := 0
-	for i, sp := range f.area {
-		if sp.start <= f.cursor {
-			l = i
-		}
-	}
-	return l
-}
-
-func (f *TextField) lineMove(dir int) int {
-	if len(f.area) == 0 || f.areaFace == nil {
-		if dir < 0 {
-			return 0
-		}
-		return len(f.text)
-	}
-	l := f.caretLine()
-	to := l + dir
-	switch {
-	case to < 0:
-		return 0
-	case to >= len(f.area):
-		return len(f.text)
-	}
-	cur := f.area[l]
-	x := f.areaFace.Measure(string(f.text[cur.start:min(f.cursor, len(f.text))]))
-	sp := f.area[to]
-	best, bestD := sp.start, float32(-1)
-	for i := sp.start; i <= sp.end; i++ {
-		d := f.areaFace.Measure(string(f.text[sp.start:i])) - x
-		if d < 0 {
-			d = -d
-		}
-		if bestD < 0 || d < bestD {
-			best, bestD = i, d
-		}
-	}
-	return best
-}
-
 func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool, width, lineHeight float32, minLines int) *Node {
-	f.area, f.areaFace = wrapArea(f.text, st.Face, width), st.Face
-	lines, txt, cursor, all := f.area, f.text, f.cursor, f.selectAll
-	n := max(len(lines), minLines)
-	caret := f.caretLine()
+	f.wrap(st.Face, width)
+	f.lineH = lineHeight
+	n := max(len(f.lines), minLines)
 	return Draw(func(c *gfx.Canvas, r geom.Rect) {
+		f.rect = r
 		m := st.Face.Metrics()
 		off := (lineHeight - m.LineHeight) / 2
-		if len(txt) == 0 {
+		if len(f.text) == 0 {
 			st.Face.Draw(c, placeholder, geom.Point{X: r.X, Y: r.Y + off + m.Ascent}, st.Placeholder)
 		}
-		for i, sp := range lines {
+		lo, hi := f.Selection()
+		caret := f.line(f.cursor)
+		clip := c.ClipRect()
+		for i, sp := range f.lines {
 			y := r.Y + float32(i)*lineHeight
-			s := string(txt[sp.start:sp.end])
-			if all && len(txt) > 0 {
-				c.FillRoundRect(geom.Rect{X: r.X, Y: y + off, W: max(st.Face.Measure(s), 4), H: m.LineHeight}, 2, st.Selection)
+			if y+lineHeight < clip.Y || y > clip.MaxY() {
+				continue
 			}
-			if s != "" {
-				st.Face.Draw(c, s, geom.Point{X: r.X, Y: y + off + m.Ascent}, st.Text)
+			base := f.carets[sp.start]
+			if focused && lo != hi && lo <= sp.end && hi >= sp.start {
+				a, b := max(lo, sp.start), min(hi, sp.end)
+				w := f.carets[b] - f.carets[a]
+				if hi > sp.end && i+1 < len(f.lines) {
+					w += 4
+				}
+				if w > 0 {
+					c.FillRect(geom.Rect{X: r.X + f.carets[a] - base, Y: y + off, W: w, H: m.LineHeight}, st.Selection)
+				}
 			}
-			if focused && i == caret {
-				x := r.X + st.Face.Measure(string(txt[sp.start:max(cursor, sp.start)]))
-				c.FillRect(geom.Rect{X: x, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
+			if lb := f.lineBytes[i]; lb.end > lb.start {
+				st.Face.Draw(c, f.shown[lb.start:lb.end], geom.Point{X: r.X, Y: y + off + m.Ascent}, st.Text)
+			}
+			if focused && lo == hi && i == caret {
+				c.FillRect(geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 			}
 		}
 	}).W(width).H(float32(n) * lineHeight).Cursor(input.CursorText)
