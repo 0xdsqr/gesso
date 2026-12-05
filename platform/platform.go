@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
 )
@@ -46,6 +47,8 @@ type WindowOptions struct {
 	FirstFrame func()
 
 	Closed func()
+
+	TextInput func() (active bool, caret geom.Rect)
 }
 
 const (

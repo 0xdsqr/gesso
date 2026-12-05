@@ -19,6 +19,7 @@ const (
 	DragMove
 	DragLeave
 	DragDrop
+	Compose
 )
 
 type Phase uint8
