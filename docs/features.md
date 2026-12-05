@@ -22,7 +22,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Native dialogs.** File open and save panels with type filters, alerts and the colour picker, shown as sheets on the window.
 - [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling.
 - [x] **Drag and drop.** Drag nodes within a window with a floating preview and hover feedback, and accept files and text dropped from other apps.
-- [ ] **Partial repaint.** Track what changed between frames and repaint only those regions.
+- [x] **Partial repaint.** Each frame fingerprints what it paints and repaints only the regions that changed, and a window that changed nothing skips presenting. Custom drawings opt in with `Version`; without one they repaint every frame.
 - [ ] **Input methods.** Composed scripts such as Japanese and Chinese, and the emoji picker, through macOS input methods.
 - [ ] **Text shaping.** Font fallback chains, emoji and colour glyphs, ligatures, and right-to-left scripts.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
