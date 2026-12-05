@@ -85,6 +85,8 @@ func (n *Node) measureHeight(w float32) float32 {
 		return n.height
 	case n.scroll:
 		return 0
+	case n.ext != nil && n.ext.heightFor != nil:
+		return n.ext.heightFor(max(w-n.pad.Horizontal(), 0)) + n.pad.Vertical()
 	case n.face != nil && n.wrap:
 		return float32(len(n.lines(w-n.pad.Horizontal())))*n.lineHeight() + n.pad.Vertical()
 	case n.face != nil:

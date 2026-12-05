@@ -647,11 +647,10 @@ func wrapArea(txt []rune, carets []float32, width float32, out []span) []span {
 }
 
 func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool, width, lineHeight float32, minLines int) *Node {
-	f.wrap(st.Face, width)
 	f.lineH = lineHeight
-	n := max(len(f.lines), minLines)
-	return Draw(func(c *gfx.Canvas, r geom.Rect) {
+	node := Draw(func(c *gfx.Canvas, r geom.Rect) {
 		f.rect = r
+		f.wrap(st.Face, r.W)
 		m := st.Face.Metrics()
 		off := (lineHeight - m.LineHeight) / 2
 		if len(f.text) == 0 {
@@ -683,5 +682,13 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 				c.FillRect(geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 			}
 		}
-	}).W(width).H(float32(n) * lineHeight).Cursor(input.CursorText)
+	}).Cursor(input.CursorText)
+	height := func(w float32) float32 {
+		f.wrap(st.Face, w)
+		return float32(max(len(f.lines), minLines)) * lineHeight
+	}
+	if width > 0 {
+		return node.W(width).H(height(width))
+	}
+	return node.HeightFor(height)
 }

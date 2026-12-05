@@ -134,6 +134,7 @@ type nodeExt struct {
 	onDouble   func()
 	onDrag     func(p geom.Point, frame geom.Rect)
 	onPointer  func(ev input.Event, frame geom.Rect)
+	heightFor  func(w float32) float32
 	onKey      func(input.Event) bool
 	shortcuts  []shortcut
 }
@@ -163,6 +164,11 @@ func (n *Node) OnDrag(fn func(p geom.Point, frame geom.Rect)) *Node {
 
 func (n *Node) OnPointer(fn func(ev input.Event, frame geom.Rect)) *Node {
 	n.extra().onPointer = fn
+	return n
+}
+
+func (n *Node) HeightFor(fn func(w float32) float32) *Node {
+	n.extra().heightFor = fn
 	return n
 }
 
