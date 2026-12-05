@@ -11,12 +11,13 @@ import (
 )
 
 type Font struct {
-	sf     *sfnt.Font
-	name   string
-	data   []byte
-	shared bool
-	mu     sync.Mutex
-	faces  map[faceKey]*Face
+	sf       *sfnt.Font
+	name     string
+	data     []byte
+	shared   bool
+	fallback bool
+	mu       sync.Mutex
+	faces    map[faceKey]*Face
 }
 
 var shared struct {
@@ -134,6 +135,29 @@ func first(override string, paths []string) *Font {
 		}
 	}
 	return nil
+}
+
+var fallbacks struct {
+	sync.Mutex
+	fonts []*Font
+	tried []bool
+}
+
+func fallbackFont(i int) *Font {
+	fallbacks.Lock()
+	defer fallbacks.Unlock()
+	if fallbacks.tried == nil {
+		fallbacks.fonts = make([]*Font, len(fallbackPaths))
+		fallbacks.tried = make([]bool, len(fallbackPaths))
+	}
+	if !fallbacks.tried[i] {
+		fallbacks.tried[i] = true
+		if f, err := Load(fallbackPaths[i]); err == nil {
+			f.shared, f.fallback = true, true
+			fallbacks.fonts[i] = f
+		}
+	}
+	return fallbacks.fonts[i]
 }
 
 func (f *Font) Name() string { return f.name }

@@ -27,11 +27,17 @@ type Face struct {
 	cache   map[glyphKey]*glyphMask
 	metrics Metrics
 	ascii   [128]sfnt.GlyphIndex
-	runes   map[rune]sfnt.GlyphIndex
+	runes   map[rune]glyphRef
+	subs    []*Face
 	advs    []advances
 	widths  map[string]float32
 	wraps   map[wrapKey][]string
 	truncs  map[truncKey]string
+}
+
+type glyphRef struct {
+	face *Face
+	idx  sfnt.GlyphIndex
 }
 
 type advances struct {
@@ -60,7 +66,7 @@ type glyphMask struct {
 const boldStrength = 1.0 / 32
 
 func newFace(f *Font, size float32, bold bool) *Face {
-	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]sfnt.GlyphIndex{}, widths: map[string]float32{}, wraps: map[wrapKey][]string{}, truncs: map[truncKey]string{}}
+	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]glyphRef{}, widths: map[string]float32{}, wraps: map[wrapKey][]string{}, truncs: map[truncKey]string{}}
 	if bold {
 		fc.bold = boldStrength
 	}
@@ -94,7 +100,7 @@ func (fc *Face) Measure(s string) float32 {
 
 func (fc *Face) Carets(s string, dst []float32) []float32 {
 	dst = dst[:0]
-	end := fc.walk(s, toFixed(fc.size), func(_ int, _ sfnt.GlyphIndex, x float32) bool {
+	end := fc.walk(s, toFixed(fc.size), func(_ int, _ *Face, _ sfnt.GlyphIndex, x float32) bool {
 		dst = append(dst, x)
 		return true
 	})
@@ -104,10 +110,10 @@ func (fc *Face) Carets(s string, dst []float32) []float32 {
 func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) {
 	ppem := toFixed(fc.size * c.Scale)
 	x0, y := origin.X*c.Scale, int(math.Round(float64(origin.Y*c.Scale)))
-	fc.walk(s, ppem, func(_ int, idx sfnt.GlyphIndex, x float32) bool {
+	fc.walk(s, ppem, func(_ int, f *Face, idx sfnt.GlyphIndex, x float32) bool {
 		gx := x0 + x
 		ix := float32(math.Floor(float64(gx)))
-		g := fc.glyph(idx, ppem, uint8((gx-ix)*subpixels))
+		g := f.glyph(idx, ppem, uint8((gx-ix)*subpixels))
 		if g != nil {
 			c.BlendMask(g.pix, g.w, g.h, g.w, int(ix)+g.dx, y+g.dy, col)
 		}
@@ -115,47 +121,87 @@ func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) 
 	})
 }
 
-func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, idx sfnt.GlyphIndex, x float32) bool) float32 {
-	sf := fc.font.sf
+func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, f *Face, idx sfnt.GlyphIndex, x float32) bool) float32 {
 	advs := fc.advances(ppem)
 	extra := fixed.Int26_6(float32(ppem) * fc.bold)
+	sf := fc.font.sf
 	var pen fixed.Int26_6
-	prev := sfnt.GlyphIndex(0)
+	prev, prevFace := sfnt.GlyphIndex(0), fc
 	for i, r := range s {
-		idx := fc.index(r)
-		if prev != 0 {
-			if k, err := sf.Kern(&fc.buf, prev, idx, ppem, font.HintingNone); err == nil {
+		var f *Face
+		var idx sfnt.GlyphIndex
+		if r < 128 && fc.ascii[r] != 0 {
+			f, idx = fc, fc.ascii[r]
+		} else {
+			f, idx = fc.lookup(r)
+		}
+		if prev != 0 && f == prevFace {
+			if f == fc {
+				if k, err := sf.Kern(&fc.buf, prev, idx, ppem, font.HintingNone); err == nil {
+					pen += k
+				}
+			} else if k, err := f.font.sf.Kern(&f.buf, prev, idx, ppem, font.HintingNone); err == nil {
 				pen += k
 			}
 		}
-		if fn != nil && !fn(i, idx, fromFixed(pen)) {
+		if fn != nil && !fn(i, f, idx, fromFixed(pen)) {
 			break
 		}
-		pen += fc.advance(advs, idx, ppem) + extra
-		prev = idx
+		if f == fc {
+			pen += fc.advance(advs, idx, ppem) + extra
+		} else {
+			pen += f.advance(f.advances(ppem), idx, ppem) + extra
+		}
+		prev, prevFace = idx, f
 	}
 	return fromFixed(pen)
 }
 
-func (fc *Face) index(r rune) sfnt.GlyphIndex {
+func (fc *Face) lookup(r rune) (*Face, sfnt.GlyphIndex) {
 	if r >= 0 && r < 128 {
 		if idx := fc.ascii[r]; idx != 0 {
-			return idx
+			return fc, idx
 		}
-	} else if idx, ok := fc.runes[r]; ok {
-		return idx
 	}
-	sf := fc.font.sf
-	idx, err := sf.GlyphIndex(&fc.buf, r)
-	if err != nil || idx == 0 {
-		idx, _ = sf.GlyphIndex(&fc.buf, '?')
+	if g, ok := fc.runes[r]; ok {
+		return g.face, g.idx
 	}
-	if r >= 0 && r < 128 {
-		fc.ascii[r] = idx
+	g := fc.resolve(r)
+	if r >= 0 && r < 128 && g.face == fc {
+		fc.ascii[r] = g.idx
 	} else {
-		fc.runes[r] = idx
+		fc.runes[r] = g
 	}
-	return idx
+	return g.face, g.idx
+}
+
+func (fc *Face) resolve(r rune) glyphRef {
+	if idx, err := fc.font.sf.GlyphIndex(&fc.buf, r); err == nil && idx != 0 {
+		return glyphRef{fc, idx}
+	}
+	if !fc.font.fallback && r >= ' ' {
+		for i := range len(fallbackPaths) {
+			f := fallbackFont(i)
+			if f == nil {
+				continue
+			}
+			if idx, err := f.sf.GlyphIndex(&fc.buf, r); err == nil && idx != 0 {
+				return glyphRef{fc.sub(i, f), idx}
+			}
+		}
+	}
+	idx, _ := fc.font.sf.GlyphIndex(&fc.buf, '?')
+	return glyphRef{fc, idx}
+}
+
+func (fc *Face) sub(i int, f *Font) *Face {
+	if len(fc.subs) < len(fallbackPaths) {
+		fc.subs = make([]*Face, len(fallbackPaths))
+	}
+	if fc.subs[i] == nil {
+		fc.subs[i] = f.face(faceKey{fc.size, fc.bold > 0})
+	}
+	return fc.subs[i]
 }
 
 func (fc *Face) advances(ppem fixed.Int26_6) []int32 {
