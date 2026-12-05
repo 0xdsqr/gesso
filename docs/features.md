@@ -20,12 +20,12 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Images and icons.** PNG and JPEG with high-quality cached scaling, cover and contain fitting and rounded corners; SVG icons that take the text colour.
 - [x] **Node reuse.** Nodes, child lists and handlers come from two per-window arenas that alternate each frame, so a frame allocates only the closures the app creates.
 - [x] **Native dialogs.** File open and save panels with type filters, alerts and the colour picker, shown as sheets on the window.
+- [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling.
 - [ ] **Partial repaint.** Track what changed between frames and repaint only those regions.
 - [ ] **Input methods.** Composed scripts such as Japanese and Chinese, and the emoji picker, through macOS input methods.
 - [ ] **Text shaping.** Font fallback chains, emoji and colour glyphs, ligatures, and right-to-left scripts.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
 - [ ] **Drag and drop.** Within a window and to and from other apps, including files.
-- [ ] **Trackpad.** Momentum scrolling, pinch and swipe gestures.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
 - [ ] **App packaging.** Build a signed and notarized `.app` with its icon from Nix.
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
@@ -33,3 +33,4 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [ ] **GPU rendering.** An optional Metal backend for large or animated windows.
 - [ ] **Documentation and tests.** Doc comments on every exported name, unit tests, and a gallery of examples.
 - [ ] **A first release.** A stable `v0.1` API with semantic versioning.
+- [ ] **Infinite canvas.** A pannable, zoomable surface that holds tiles and panels, arranged like a tiling window manager inside one window, with pinch and scroll to move around.
