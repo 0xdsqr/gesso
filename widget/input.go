@@ -41,13 +41,16 @@ func (in TextArea) Node(cx *ui.Ctx, key string) *ui.Node {
 	t := cx.Theme()
 	style, bg, border, focused := fieldLook(cx, key, in.Disabled)
 	in.Field.Multiline = true
-	w := in.Width
-	if w == 0 {
-		w = 320
-	}
 	pad := geom.Sym(6, 9)
-	n := in.Field.AreaNode(style, in.Placeholder, focused, w-pad.Left-pad.Right, t.Type.Leading, max(in.Lines, 1))
-	n = ui.Col(n).Key(key).W(w).Clip().Pad(pad).Radius(t.Radius.M).Bg(bg).Border(1, border)
+	inner := float32(0)
+	if in.Width > 0 {
+		inner = in.Width - pad.Horizontal()
+	}
+	n := ui.Col(in.Field.AreaNode(style, in.Placeholder, focused, inner, t.Type.Leading, max(in.Lines, 1))).
+		Key(key).Clip().Pad(pad).Radius(t.Radius.M).Bg(bg).Border(1, border)
+	if in.Width > 0 {
+		n.W(in.Width)
+	}
 	return fieldInput(cx, n, in.Field, in.Disabled, in.OnChange, nil)
 }
 
