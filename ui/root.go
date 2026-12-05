@@ -3,6 +3,7 @@ package ui
 import (
 	"time"
 
+	"github.com/0xdsqr/gesso/anim"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -44,6 +45,7 @@ type Root struct {
 	open     map[string]bool
 	tipWaker string
 	states   map[string]*stateEntry
+	glides   map[string]*anim.Value
 }
 
 type Ctx struct{ r *Root }
@@ -75,6 +77,7 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	r.size = c.Size()
 	r.animGen++
 	r.animating = false
+	r.glide()
 	r.build()
 
 	if r.hasPointer {
@@ -101,6 +104,9 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	}
 	r.pruneAnims()
 	r.pruneStates()
+	if len(r.glides) > 0 {
+		r.animating = true
+	}
 	if r.animating && r.host != nil {
 		r.host.RequestFrame()
 	}
@@ -229,10 +235,10 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		if n == nil {
 			return false, false
 		}
-		old := r.scroll[n.key]
-		off := min(max(old-ev.Delta.Y, 0), n.scrollMax)
-		r.scroll[n.key] = off
-		return true, off != old
+		return true, r.scrollBy(n, ev)
+	case input.Magnify, input.Rotate, input.Swipe, input.SmartMagnify:
+		h := r.top(ev.Pos).gesture(ev)
+		return h, h
 	}
 	return false, false
 }
@@ -323,6 +329,19 @@ func (n *Node) scrollAt(p geom.Point) *Node {
 		return n
 	}
 	return nil
+}
+
+func (n *Node) gesture(ev input.Event) bool {
+	inside := n.frame.Contains(ev.Pos)
+	if n.clip && !inside {
+		return false
+	}
+	for i := len(n.children) - 1; i >= 0; i-- {
+		if n.children[i].gesture(ev) {
+			return true
+		}
+	}
+	return inside && n.ext != nil && n.ext.onGesture != nil && n.ext.onGesture(ev)
 }
 
 func (n *Node) contextAt(p geom.Point) *Node {
