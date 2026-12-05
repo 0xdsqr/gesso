@@ -9,6 +9,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
 	"github.com/0xdsqr/gesso/perf"
@@ -277,7 +278,11 @@ func (w *Window) present() {
 	}
 	c := w.canvas
 	c.Resize(pw, ph, float32(scale))
+	c.Damage = geom.Rect{W: float32(pw), H: float32(ph)}
 	w.opts.Draw(c)
+	if c.Damage.Empty() && w.firstDone {
+		return
+	}
 
 	img := cgImage(c.Pix, c.Width, c.Height, c.Stride)
 	layer := w.view.Send(sel("layer"))
