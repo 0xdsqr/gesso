@@ -18,6 +18,7 @@ var fallbackPaths = []string{
 	"/System/Library/Fonts/SFGeorgian.ttf",
 	"/System/Library/Fonts/Apple Symbols.ttf",
 	"/System/Library/Fonts/CJKSymbolsFallback.ttc",
+	"/System/Library/Fonts/Apple Color Emoji.ttc",
 }
 
 var systemMonoPaths = []string{

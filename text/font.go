@@ -16,6 +16,8 @@ type Font struct {
 	data     []byte
 	shared   bool
 	fallback bool
+	color    *sbixTable
+	index    int
 	mu       sync.Mutex
 	faces    map[faceKey]*Face
 }
@@ -42,7 +44,7 @@ func Parse(data []byte, name string) (*Font, error) {
 		}
 		var b sfnt.Buffer
 		if _, err := f.GlyphIndex(&b, 'a'); err == nil {
-			return &Font{sf: f, name: name, faces: map[faceKey]*Face{}}, nil
+			return &Font{sf: f, name: name, index: i, faces: map[faceKey]*Face{}}, nil
 		}
 	}
 	return nil, fmt.Errorf("text: %s: no usable font in file", name)
@@ -154,6 +156,7 @@ func fallbackFont(i int) *Font {
 		fallbacks.tried[i] = true
 		if f, err := Load(fallbackPaths[i]); err == nil {
 			f.shared, f.fallback = true, true
+			f.color = parseSbix(f.data, f.index, f.sf.NumGlyphs())
 			fallbacks.fonts[i] = f
 		}
 	}

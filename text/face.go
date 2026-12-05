@@ -3,6 +3,7 @@ package text
 import (
 	"image"
 	"math"
+	"unicode/utf8"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/sfnt"
@@ -111,6 +112,13 @@ func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) 
 	ppem := toFixed(fc.size * c.Scale)
 	x0, y := origin.X*c.Scale, int(math.Round(float64(origin.Y*c.Scale)))
 	fc.walk(s, ppem, func(_ int, f *Face, idx sfnt.GlyphIndex, x float32) bool {
+		if idx == 0 {
+			return true
+		}
+		if f.font.color != nil {
+			f.drawColor(c, idx, ppem, x0+x, float32(y))
+			return true
+		}
 		gx := x0 + x
 		ix := float32(math.Floor(float64(gx)))
 		g := f.glyph(idx, ppem, uint8((gx-ix)*subpixels))
@@ -121,20 +129,60 @@ func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) 
 	})
 }
 
+func (fc *Face) drawColor(c *gfx.Canvas, idx sfnt.GlyphIndex, ppem fixed.Int26_6, x, baseline float32) {
+	px := fromFixed(ppem)
+	g := fc.font.color.glyph(idx, px)
+	if g == nil {
+		return
+	}
+	s := px / g.strike
+	r := geom.Rect{
+		X: (x + g.ox*s) / c.Scale,
+		Y: (baseline - (g.oy+float32(g.h))*s) / c.Scale,
+		W: float32(g.w) * s / c.Scale,
+		H: float32(g.h) * s / c.Scale,
+	}
+	c.DrawImage(g.img, r, 0)
+}
+
 func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, f *Face, idx sfnt.GlyphIndex, x float32) bool) float32 {
 	advs := fc.advances(ppem)
 	extra := fixed.Int26_6(float32(ppem) * fc.bold)
 	sf := fc.font.sf
 	var pen fixed.Int26_6
 	prev, prevFace := sfnt.GlyphIndex(0), fc
-	for i, r := range s {
+	for i := 0; i < len(s); {
+		start := i
+		r, size := rune(s[i]), 1
 		var f *Face
 		var idx sfnt.GlyphIndex
-		if r < 128 && fc.ascii[r] != 0 {
+		if r < 128 && fc.ascii[r] != 0 && (i+1 >= len(s) || s[i+1] < 0xE2) {
 			f, idx = fc, fc.ascii[r]
 		} else {
+			if r >= utf8.RuneSelf {
+				r, size = utf8.DecodeRuneInString(s[i:])
+			}
+			if !clusterStart(s[i:], r, size) {
+			} else if ef, eidx, n := fc.cluster(s[i:]); n > 0 {
+				if fn != nil && !fn(i, ef, eidx, fromFixed(pen)) {
+					break
+				}
+				x := fromFixed(pen)
+				for j := i + size; j < i+n; {
+					_, k := utf8.DecodeRuneInString(s[j:])
+					if fn != nil && !fn(j, fc, 0, x) {
+						return fromFixed(pen)
+					}
+					j += k
+				}
+				pen += ef.advance(ef.advances(ppem), eidx, ppem) + extra
+				prev, prevFace = 0, ef
+				i += n
+				continue
+			}
 			f, idx = fc.lookup(r)
 		}
+		i += size
 		if prev != 0 && f == prevFace {
 			if f == fc {
 				if k, err := sf.Kern(&fc.buf, prev, idx, ppem, font.HintingNone); err == nil {
@@ -144,8 +192,11 @@ func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, f *Face, idx s
 				pen += k
 			}
 		}
-		if fn != nil && !fn(i, f, idx, fromFixed(pen)) {
+		if fn != nil && !fn(start, f, idx, fromFixed(pen)) {
 			break
+		}
+		if idx == 0 {
+			continue
 		}
 		if f == fc {
 			pen += fc.advance(advs, idx, ppem) + extra
@@ -176,6 +227,9 @@ func (fc *Face) lookup(r rune) (*Face, sfnt.GlyphIndex) {
 }
 
 func (fc *Face) resolve(r rune) glyphRef {
+	if ignorable(r) {
+		return glyphRef{fc, 0}
+	}
 	if idx, err := fc.font.sf.GlyphIndex(&fc.buf, r); err == nil && idx != 0 {
 		return glyphRef{fc, idx}
 	}
