@@ -106,13 +106,37 @@ func (c *Canvas) StrokeRoundRect(r geom.Rect, radius, width float32, col Color) 
 func (c *Canvas) BlendMask(mask []byte, mw, mh, mstride, x, y int, col Color) {
 	x0, y0 := max(x, c.clip.x0), max(y, c.clip.y0)
 	x1, y1 := min(x+mw, c.clip.x1), min(y+mh, c.clip.y1)
+	if x0 >= x1 || col.A == 0 {
+		return
+	}
+	solid := uint32(col.R) | uint32(col.G)<<8 | uint32(col.B)<<16 | 0xff000000
+	crb := uint32(col.R) | uint32(col.B)<<16
+	cag := uint32(col.G) | 0xff<<16
+	ca := uint32(col.A)
 	for py := y0; py < y1; py++ {
-		mrow := mask[(py-y)*mstride:]
-		drow := c.Pix[py*c.Stride:]
-		for px := x0; px < x1; px++ {
-			if m := mrow[px-x]; m != 0 {
-				blend(drow[px*4:px*4+4], col, uint32(m))
+		mo := (py-y)*mstride - x
+		mrow := mask[mo+x0 : mo+x1]
+		drow := c.Pix[py*c.Stride+x0*4 : py*c.Stride+x1*4]
+		for i, m := range mrow {
+			if m == 0 {
+				continue
 			}
+			px := drow[i*4 : i*4+4 : i*4+4]
+			a := uint32(m)
+			if ca != 255 {
+				a = ca * a / 255
+			}
+			if a == 255 {
+				binary.LittleEndian.PutUint32(px, solid)
+				continue
+			}
+			d := binary.LittleEndian.Uint32(px)
+			ia := 255 - a
+			rb := crb*a + (d&0x00ff00ff)*ia + 0x00800080
+			rb = (rb + (rb>>8)&0x00ff00ff) >> 8 & 0x00ff00ff
+			ag := cag*a + (d>>8&0x00ff00ff)*ia + 0x00800080
+			ag = (ag + (ag>>8)&0x00ff00ff) &^ 0x00ff00ff
+			binary.LittleEndian.PutUint32(px, rb|ag)
 		}
 	}
 }
