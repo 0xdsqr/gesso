@@ -14,6 +14,7 @@ type Canvas struct {
 	Height int
 	Stride int
 	Scale  float32
+	Damage geom.Rect
 
 	clip    pxRect
 	clips   []pxRect
