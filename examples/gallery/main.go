@@ -79,6 +79,8 @@ type state struct {
 	zoom       float32
 	angle      float32
 	hue        int
+	board      [2][]string
+	dropped    string
 }
 
 func (s *state) dark() bool {
@@ -327,6 +329,50 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Label(picked, t.Type.Small, c.TextSubtle),
 	)
 
+	move := func(card string, to int) {
+		for k := range s.board {
+			for j, x := range s.board[k] {
+				if x == card {
+					s.board[k] = append(s.board[k][:j:j], s.board[k][j+1:]...)
+					break
+				}
+			}
+		}
+		s.board[to] = append(s.board[to], card)
+	}
+	columns := row().Align(ui.Start)
+	for ci, title := range []string{"To do", "Done"} {
+		key := []string{"todo", "done"}[ci]
+		bg, border := c.Sunken, c.Divider
+		if cx.DropHover(key) {
+			bg, border = c.AccentSoft, c.Accent
+		}
+		col := ui.Col(ui.Label(title, t.Type.SmallStrong, c.TextMuted)).Key(key).Grow(1).Gap(t.Space.S).
+			Pad(geom.All(t.Space.M)).Radius(t.Radius.M).Bg(bg).Border(1, border)
+		for _, card := range s.board[ci] {
+			col.Add(ui.Row(ui.Label(card, t.Type.Body, c.Text)).Key("card:"+card).H(36).Pad(geom.Sym(0, t.Space.M)).
+				Align(ui.Center).Radius(t.Radius.S).Bg(c.Surface).Border(1, c.Border).Draggable(card))
+		}
+		to := ci
+		col.OnDrop(func(d ui.Drop) bool { _, ok := d.Data.(string); return ok || len(d.Paths) > 0 }, func(d ui.Drop) {
+			if card, ok := d.Data.(string); ok {
+				move(card, to)
+				return
+			}
+			names := make([]string, 0, len(d.Paths))
+			for _, p := range d.Paths {
+				names = append(names, filepath.Base(p))
+			}
+			s.dropped = "Dropped " + strings.Join(names, ", ")
+		})
+		columns.Add(col)
+	}
+	dropped := s.dropped
+	if dropped == "" {
+		dropped = "Drag cards between columns, or drop files from Finder"
+	}
+	dnd := section("DRAG AND DROP", columns, ui.Label(dropped, t.Type.Small, c.TextSubtle))
+
 	list := ui.List(len(s.items), t.Size.Row, func(i int) *ui.Node {
 		k := "item:" + strconv.Itoa(i)
 		fg, bg := c.Text, gfx.Color{}
@@ -347,7 +393,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Col(
 			ui.Row(
 				ui.Col(buttons, toggles, status, media, trackpad).Gap(t.Space.XL).Grow(1),
-				ui.Col(choices, inputs, overlays, dialogs).Gap(t.Space.XL).Grow(1),
+				ui.Col(choices, inputs, overlays, dialogs, dnd).Gap(t.Space.XL).Grow(1),
 			).Gap(t.Space.XL).Align(ui.Start),
 			lists,
 		).Key("page").ScrollY().Grow(1).Gap(t.Space.XL).Pad(geom.Insets{Left: t.Space.XL, Right: t.Space.XL, Bottom: t.Space.XL}),
@@ -365,7 +411,10 @@ func main() {
 	hover := flag.String("hover", "", "key to hover long enough for its tooltip")
 	flag.Parse()
 
-	s := &state{notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6), zoom: 1}
+	s := &state{
+		notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6), zoom: 1,
+		board: [2][]string{{"Draft the release notes", "Review the layout pass", "Sketch the canvas"}, {"Ship text selection"}},
+	}
 	for i := range 10000 {
 		s.items = append(s.items, "Item "+strconv.Itoa(i+1))
 	}
