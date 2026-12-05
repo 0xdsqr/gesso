@@ -127,6 +127,10 @@ func OpenWindow(o WindowOptions) *Window {
 		v, objc.ID(0))
 	v.Send(sel("addTrackingArea:"), area)
 	area.Send(sel("release"))
+	types := class("NSMutableArray").Send(sel("array"))
+	types.Send(sel("addObject:"), pasteboardFileURL)
+	types.Send(sel("addObject:"), pasteboardString)
+	v.Send(sel("registerForDraggedTypes:"), types)
 
 	w.ns, w.view = ns, v
 	first := len(app.byWindow) == 0
@@ -288,6 +292,19 @@ func (w *Window) present() {
 	}
 }
 
+const nsDragOperationCopy = 1
+
+func dragOp(view, info objc.ID, kind input.Kind) uint {
+	w := app.byView[view]
+	if w == nil {
+		return 0
+	}
+	if w.dispatch(0, dragEvent(view, info, kind)) {
+		return nsDragOperationCopy
+	}
+	return 0
+}
+
 func onView(fn func(w *Window, ev objc.ID)) func(objc.ID, objc.SEL, objc.ID) {
 	return func(self objc.ID, _ objc.SEL, ev objc.ID) {
 		if w := app.byView[self]; w != nil {
@@ -384,6 +401,19 @@ func registerClasses() error {
 		{Cmd: sel("smartMagnifyWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
 			w.dispatch(ev, gestureEvent(w.view, ev, input.SmartMagnify))
 		})},
+		{Cmd: sel("draggingEntered:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) uint {
+			return dragOp(self, info, input.DragEnter)
+		}},
+		{Cmd: sel("draggingUpdated:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) uint {
+			return dragOp(self, info, input.DragMove)
+		}},
+		{Cmd: sel("draggingExited:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) {
+			dragOp(self, info, input.DragLeave)
+		}},
+		{Cmd: sel("prepareForDragOperation:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
+		{Cmd: sel("performDragOperation:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) bool {
+			return dragOp(self, info, input.DragDrop) != 0
+		}},
 		{Cmd: sel("keyDown:"), Fn: func(self objc.ID, _ objc.SEL, ev objc.ID) {
 			w := app.byView[self]
 			if w == nil || !w.dispatch(ev, keyEvent(ev)) {

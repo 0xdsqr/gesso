@@ -74,6 +74,33 @@ func viewPoint(view, ev objc.ID) geom.Point {
 	return geom.Point{X: float32(p.X), Y: float32(b.Size.H - p.Y)}
 }
 
+func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
+	p := objc.Send[nsPoint](info, sel("draggingLocation"))
+	p = objc.Send[nsPoint](view, sel("convertPoint:fromView:"), p, objc.ID(0))
+	b := objc.Send[nsRect](view, sel("bounds"))
+	e := input.Event{Kind: kind, Pos: geom.Point{X: float32(p.X), Y: float32(b.Size.H - p.Y)}}
+	if kind == input.DragLeave {
+		return e
+	}
+	pb := info.Send(sel("draggingPasteboard"))
+	opts := class("NSDictionary").Send(sel("dictionaryWithObject:forKey:"),
+		class("NSNumber").Send(sel("numberWithBool:"), true), fileURLsOnly)
+	urls := pb.Send(sel("readObjectsForClasses:options:"),
+		class("NSArray").Send(sel("arrayWithObject:"), class("NSURL")), opts)
+	if urls != 0 {
+		n := objc.Send[uint](urls, sel("count"))
+		for i := range n {
+			e.Paths = append(e.Paths, goString(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))))
+		}
+	}
+	if len(e.Paths) == 0 {
+		if s := pb.Send(sel("stringForType:"), pasteboardString); s != 0 {
+			e.Text = goString(s)
+		}
+	}
+	return e
+}
+
 func modifiers(ev objc.ID) input.Modifiers {
 	f := objc.Send[uint](ev, sel("modifierFlags"))
 	var m input.Modifiers

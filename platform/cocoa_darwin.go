@@ -67,6 +67,8 @@ var (
 	aquaName           objc.ID
 	runLoopCommonModes objc.ID
 	pasteboardString   objc.ID
+	pasteboardFileURL  objc.ID
+	fileURLsOnly       objc.ID
 	selectorsByKey     = map[string]objc.SEL{}
 )
 
@@ -125,6 +127,16 @@ func loadFrameworks() error {
 		return err
 	}
 	pasteboardString = objc.ID(pbString)
+	pbFile, err := constant(appKit, "NSPasteboardTypeFileURL")
+	if err != nil {
+		return err
+	}
+	pasteboardFileURL = objc.ID(pbFile)
+	urlsOnly, err := constant(appKit, "NSPasteboardURLReadingFileURLsOnlyKey")
+	if err != nil {
+		return err
+	}
+	fileURLsOnly = objc.ID(urlsOnly)
 	modes, err := constant(foundation, "NSRunLoopCommonModes")
 	if err != nil {
 		return err

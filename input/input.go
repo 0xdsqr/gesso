@@ -15,6 +15,10 @@ const (
 	Rotate
 	Swipe
 	SmartMagnify
+	DragEnter
+	DragMove
+	DragLeave
+	DragDrop
 )
 
 type Phase uint8
@@ -77,7 +81,8 @@ type Event struct {
 	Mods   Modifiers
 	Repeat bool
 
-	Text string
+	Text  string
+	Paths []string
 }
 
 type Cursor uint8
