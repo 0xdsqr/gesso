@@ -92,6 +92,15 @@ func (fc *Face) Measure(s string) float32 {
 	return w
 }
 
+func (fc *Face) Carets(s string, dst []float32) []float32 {
+	dst = dst[:0]
+	end := fc.walk(s, toFixed(fc.size), func(_ int, _ sfnt.GlyphIndex, x float32) bool {
+		dst = append(dst, x)
+		return true
+	})
+	return append(dst, end)
+}
+
 func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) {
 	ppem := toFixed(fc.size * c.Scale)
 	x0, y := origin.X*c.Scale, int(math.Round(float64(origin.Y*c.Scale)))
