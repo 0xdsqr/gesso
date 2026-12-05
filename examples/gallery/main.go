@@ -29,6 +29,7 @@ type state struct {
 	volume     float32
 	name       ui.TextField
 	token      ui.TextField
+	notes      ui.TextField
 	saved      string
 	clicks     int
 	pick       int
@@ -130,6 +131,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	inputs := section("TEXT",
 		widget.TextInput{Field: &s.name, Placeholder: "Display name", OnSubmit: func(v string) { s.saved = v }}.Node(cx, "name"),
 		widget.TextInput{Field: &s.token, Placeholder: "API token", Secret: true}.Node(cx, "token"),
+		widget.TextArea{Field: &s.notes, Placeholder: "Notes", Lines: 3, Width: 360}.Node(cx, "notes"),
 		ui.Label(saved, t.Type.Small, c.TextSubtle),
 	)
 
