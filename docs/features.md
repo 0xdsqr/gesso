@@ -18,7 +18,8 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Theming.** Light and dark tokens, spacing and type scales as one theme API.
 - [x] **Text editing.** Selection with mouse and keyboard, word and line selection, undo and redo, and multi-line text areas.
 - [x] **Images and icons.** PNG and JPEG with high-quality cached scaling, cover and contain fitting and rounded corners; SVG icons that take the text colour.
-- [ ] **Retained layout.** Reuse nodes between frames and repaint only what changed, with no allocations per frame.
+- [x] **Node reuse.** Nodes, child lists and handlers come from two per-window arenas that alternate each frame, so a frame allocates only the closures the app creates.
+- [ ] **Partial repaint.** Track what changed between frames and repaint only those regions.
 - [ ] **Input methods.** Composed scripts such as Japanese and Chinese, and the emoji picker, through macOS input methods.
 - [ ] **Text shaping.** Font fallback chains, emoji and colour glyphs, ligatures, and right-to-left scripts.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
