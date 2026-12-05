@@ -21,11 +21,12 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Node reuse.** Nodes, child lists and handlers come from two per-window arenas that alternate each frame, so a frame allocates only the closures the app creates.
 - [x] **Native dialogs.** File open and save panels with type filters, alerts and the colour picker, shown as sheets on the window.
 - [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling.
+- [x] **Drag and drop.** Drag nodes within a window with a floating preview and hover feedback, and accept files and text dropped from other apps.
 - [ ] **Partial repaint.** Track what changed between frames and repaint only those regions.
 - [ ] **Input methods.** Composed scripts such as Japanese and Chinese, and the emoji picker, through macOS input methods.
 - [ ] **Text shaping.** Font fallback chains, emoji and colour glyphs, ligatures, and right-to-left scripts.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
-- [ ] **Drag and drop.** Within a window and to and from other apps, including files.
+- [ ] **Drag out.** Drag files and text from the app into other apps.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
 - [ ] **App packaging.** Build a signed and notarized `.app` with its icon from Nix.
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
