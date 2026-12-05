@@ -17,10 +17,10 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Keyboard focus.** Focus rings, Tab and Shift-Tab navigation, and shortcuts scoped to the focused view.
 - [x] **Theming.** Light and dark tokens, spacing and type scales as one theme API.
 - [x] **Text editing.** Selection with mouse and keyboard, word and line selection, undo and redo, and multi-line text areas.
+- [x] **Images and icons.** PNG and JPEG with high-quality cached scaling, cover and contain fitting and rounded corners; SVG icons that take the text colour.
 - [ ] **Retained layout.** Reuse nodes between frames and repaint only what changed, with no allocations per frame.
 - [ ] **Input methods.** Composed scripts such as Japanese and Chinese, and the emoji picker, through macOS input methods.
 - [ ] **Text shaping.** Font fallback chains, emoji and colour glyphs, ligatures, and right-to-left scripts.
-- [ ] **Images.** Load and scale PNG and JPEG, and draw SVG icons.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
 - [ ] **Native dialogs.** File open and save panels, alerts and the colour picker.
 - [ ] **Drag and drop.** Within a window and to and from other apps, including files.
