@@ -46,6 +46,7 @@ type Root struct {
 	tipWaker string
 	states   map[string]*stateEntry
 	glides   map[string]*anim.Value
+	dnd      dragState
 }
 
 type Ctx struct{ r *Root }
@@ -102,6 +103,7 @@ func (r *Root) Draw(c *gfx.Canvas) {
 		l.node.Paint(c)
 		r.paintFocus(c, l.node)
 	}
+	r.paintDrag(c)
 	r.pruneAnims()
 	r.pruneStates()
 	if len(r.glides) > 0 {
@@ -151,6 +153,9 @@ func findInScroll(n *Node, key string, sc *Node) (*Node, *Node) {
 func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	if r.tree == nil {
 		return false, false
+	}
+	if h, rd, ok := r.handleDrag(ev); ok {
+		return h, rd
 	}
 	switch ev.Kind {
 	case input.MouseMove:
@@ -294,7 +299,7 @@ func (n *Node) hit(p geom.Point) *Node {
 			return h
 		}
 	}
-	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.tooltip != "")) {
+	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.draggable || n.ext.tooltip != "")) {
 		return n
 	}
 	return nil

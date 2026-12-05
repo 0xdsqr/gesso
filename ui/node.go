@@ -154,6 +154,10 @@ type nodeExt struct {
 	onPointer  func(ev input.Event, frame geom.Rect)
 	heightFor  func(w float32) float32
 	onGesture  func(ev input.Event) bool
+	dragData   any
+	draggable  bool
+	acceptDrop func(d Drop) bool
+	onDrop     func(d Drop)
 	onKey      func(input.Event) bool
 	shortcuts  []shortcut
 }
