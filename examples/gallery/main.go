@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -71,6 +72,9 @@ type state struct {
 	confirm    bool
 	ctxAt      *geom.Point
 	note       string
+	win        *platform.Window
+	picked     string
+	swatch     gfx.Color
 }
 
 func (s *state) dark() bool {
@@ -230,6 +234,60 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 			OnContextMenu(func(p geom.Point) { s.ctxAt = &p }),
 	)
 
+	native := func(fn func(w *platform.Window)) func() {
+		return func() {
+			if s.win != nil {
+				fn(s.win)
+			}
+		}
+	}
+	done := func(msg string) {
+		s.picked = msg
+		if s.win != nil {
+			s.win.Invalidate()
+		}
+	}
+	picked := s.picked
+	if picked == "" {
+		picked = "Results from the system dialogs appear here"
+	}
+	dialogs := section("NATIVE DIALOGS",
+		row(
+			widget.Button{Label: "Open…"}.Node(cx, "open", native(func(w *platform.Window) {
+				w.OpenFile(platform.OpenOptions{Extensions: []string{"png", "jpg", "jpeg"}}, func(p []string) {
+					if len(p) == 0 {
+						done("Open cancelled")
+						return
+					}
+					done("Opened " + filepath.Base(p[0]))
+				})
+			})),
+			widget.Button{Label: "Save…"}.Node(cx, "save", native(func(w *platform.Window) {
+				w.SaveFile(platform.SaveOptions{Name: "Untitled.txt"}, func(p string) {
+					if p == "" {
+						done("Save cancelled")
+						return
+					}
+					done("Would save to " + filepath.Base(p))
+				})
+			})),
+			widget.Button{Label: "Alert"}.Node(cx, "alert", native(func(w *platform.Window) {
+				w.Alert(platform.AlertOptions{Style: platform.AlertWarning, Message: "Discard this draft?", Detail: "Your edits since the last save are lost.", Buttons: []string{"Discard", "Keep editing"}}, func(b int) {
+					done([]string{"Discarded", "Kept editing"}[min(max(b, 0), 1)])
+				})
+			})),
+			ui.Spacer(),
+			widget.Button{Label: "Colour"}.Node(cx, "colour", native(func(w *platform.Window) {
+				w.PickColor(s.swatch, func(col gfx.Color) {
+					s.swatch = col
+					done(fmt.Sprintf("Picked #%02x%02x%02x", col.R, col.G, col.B))
+				})
+			})),
+			ui.Row().W(28).H(28).Radius(t.Radius.M).Bg(s.swatch).Border(1, c.Border),
+		),
+		ui.Label(picked, t.Type.Small, c.TextSubtle),
+	)
+
 	list := ui.List(len(s.items), t.Size.Row, func(i int) *ui.Node {
 		k := "item:" + strconv.Itoa(i)
 		fg, bg := c.Text, gfx.Color{}
@@ -250,7 +308,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Col(
 			ui.Row(
 				ui.Col(buttons, toggles, status, media).Gap(t.Space.XL).Grow(1),
-				ui.Col(choices, inputs, overlays).Gap(t.Space.XL).Grow(1),
+				ui.Col(choices, inputs, overlays, dialogs).Gap(t.Space.XL).Grow(1),
 			).Gap(t.Space.XL).Align(ui.Start),
 			lists,
 		).Key("page").ScrollY().Grow(1).Gap(t.Space.XL).Pad(geom.Insets{Left: t.Space.XL, Right: t.Space.XL, Bottom: t.Space.XL}),
@@ -268,7 +326,7 @@ func main() {
 	hover := flag.String("hover", "", "key to hover long enough for its tooltip")
 	flag.Parse()
 
-	s := &state{notify: true, sync: true, period: 1, volume: 64, busy: true}
+	s := &state{notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6)}
 	for i := range 10000 {
 		s.items = append(s.items, "Item "+strconv.Itoa(i+1))
 	}
@@ -377,6 +435,7 @@ func main() {
 				},
 				Closed: platform.Quit,
 			})
+			s.win = win
 			root.SetHost(win)
 			root.SetClipboard(ui.Clipboard{Get: platform.ClipboardText, Set: platform.SetClipboardText})
 		},
