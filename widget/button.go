@@ -54,14 +54,14 @@ func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
 	n := ui.Row().Key(key).H(h).Pad(geom.Sym(0, pad)).Gap(6).Align(ui.Center).Radius(t.Radius.M).Bg(bg)
 	if b.Icon != nil {
 		icon := b.Icon
-		n.Add(ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { icon(cv, r, fg) }).W(14).H(14))
+		n.Add(ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { icon(cv, r, fg) }).W(14).H(14).Version(ui.MixColor(funcID(icon), fg)))
 	}
 	if b.Label != "" {
 		n.Add(ui.Label(b.Label, face, fg))
 	}
 	if b.Trailing != nil {
 		trailing := b.Trailing
-		n.Add(ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { trailing(cv, r, fg) }).W(14).H(14))
+		n.Add(ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { trailing(cv, r, fg) }).W(14).H(14).Version(ui.MixColor(funcID(trailing), fg)))
 	}
 	if border.A > 0 {
 		n.Border(1, border)

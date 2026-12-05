@@ -37,7 +37,7 @@ func (s Tabs) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 			ui.Row(ui.Label(label, face, fg)).Align(ui.Center).Pad(geom.Sym(0, t.Space.M)),
 			ui.Draw(func(cv *gfx.Canvas, r geom.Rect) {
 				cv.FillRoundRect(geom.Rect{X: r.X + 4, Y: r.MaxY() - 2, W: r.W - 8, H: 2}, 1, line)
-			}),
+			}).Version(ui.MixColor(0, line)),
 		).Key(k).H(t.Size.Control + 6)
 		if !on {
 			tab.OnClick(func() { onChange(i) })
@@ -86,5 +86,5 @@ func (p Progress) Node(cx *ui.Ctx) *ui.Node {
 		cv.PushClip(r)
 		cv.FillRoundRect(geom.Rect{X: x, Y: r.Y, W: w, H: r.H}, r.H/2, fill)
 		cv.PopClip()
-	}).H(6)
+	}).H(6).Version(ui.MixFloat(ui.MixFloat(colors(boolBits(indeterminate), track, fill), value), phase))
 }

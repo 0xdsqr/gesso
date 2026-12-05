@@ -40,7 +40,7 @@ func (b Checkbox) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 			p.LineTo(r.X+r.W*0.74, r.Y+r.H*0.34)
 			cv.StrokePath(&p, 1.8, fade(mark, on))
 		}
-	}).W(16).H(16)
+	}).W(16).H(16).Version(ui.MixFloat(colors(0, edge, fill, mark), on))
 	n := ui.Row(box).Key(key).H(t.Size.ControlSmall).Gap(t.Space.S).Align(ui.Center).Radius(t.Radius.S)
 	if b.Label != "" {
 		n.Add(ui.Label(b.Label, t.Type.Body, label))
@@ -77,7 +77,7 @@ func (s Switch) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 		k := geom.Rect{X: r.X + 2 + (r.W-4-d)*pos, Y: r.Y + 2, W: d, H: d}
 		cv.FillRoundRect(k.Inset(geom.All(-0.5)), d/2+0.5, c.Shadow)
 		cv.FillRoundRect(k, d/2, knob)
-	}).W(30).H(18)
+	}).W(30).H(18).Version(ui.MixFloat(colors(0, off, on, knob, c.Shadow), pos))
 	n := ui.Row(track).Key(key).H(t.Size.ControlSmall).Gap(t.Space.S).Align(ui.Center).Radius(9)
 	if s.Label != "" {
 		n.Add(ui.Label(s.Label, t.Type.Body, label))

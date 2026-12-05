@@ -97,7 +97,7 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 				case checked:
 					CheckIcon(cv, r, c.Accent)
 				}
-			}).W(14).H(14))
+			}).W(14).H(14).Version(colors(ui.Mix(funcID(icon), boolBits(checked)), fg, c.Accent)))
 		}
 		row.Add(ui.Label(it.Label, t.Type.Body, fg).Grow(1))
 		if it.Shortcut != "" {
@@ -157,7 +157,7 @@ func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	}
 	n := ui.Row(
 		ui.Label(label, t.Type.Body, fg).Grow(1),
-		ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { ChevronDownIcon(cv, r, chevron) }).W(14).H(14),
+		ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { ChevronDownIcon(cv, r, chevron) }).W(14).H(14).Version(ui.MixColor(0, chevron)),
 	).Key(key).H(t.Size.Control).Gap(t.Space.S).Pad(geom.Insets{Left: 10, Right: 8}).Align(ui.Center).Radius(t.Radius.M).Bg(bg).Border(1, border)
 	if s.Width > 0 {
 		n.W(s.Width)

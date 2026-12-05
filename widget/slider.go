@@ -42,7 +42,7 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 		cv.FillRoundRect(k.Inset(geom.All(-1)), knob/2+1, c.Shadow)
 		cv.FillRoundRect(k, knob/2, gfx.Hex(0xffffff))
 		cv.StrokeRoundRect(k, knob/2, 1, ring)
-	}).Key(key).W(200).H(t.Size.ControlSmall).Radius(knob / 2)
+	}).Key(key).W(200).H(t.Size.ControlSmall).Radius(knob / 2).Version(ui.MixFloat(colors(0, rail, fill, ring, c.Shadow), frac))
 	if s.Disabled {
 		return n
 	}

@@ -48,6 +48,7 @@ func newRoot() (*ui.Root, *gfx.Canvas) {
 func BenchmarkFormFrame(b *testing.B) {
 	r, c := newRoot()
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -106,6 +107,7 @@ func BenchmarkTextAreaFrame(b *testing.B) {
 	r.Focus("notes")
 	r.Draw(c)
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -149,6 +151,7 @@ func BenchmarkMenuOpenFrame(b *testing.B) {
 	r2.SetTheme(r.Theme())
 	r2.Draw(c)
 	for b.Loop() {
+		r2.RepaintAll()
 		r2.Draw(c)
 	}
 }
@@ -167,6 +170,7 @@ func BenchmarkDialogFrame(b *testing.B) {
 	c := gfx.NewCanvas(2400, 1600, 2)
 	r.Draw(c)
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -183,6 +187,13 @@ func BenchmarkProgressFrame(b *testing.B) {
 	r.SetTheme(theme.Dark(theme.Fallback()))
 	c := gfx.NewCanvas(1600, 1200, 2)
 	r.Draw(c)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}
+
+func BenchmarkFormIdle(b *testing.B) {
+	r, c := newRoot()
 	for b.Loop() {
 		r.Draw(c)
 	}
