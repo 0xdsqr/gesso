@@ -158,6 +158,8 @@ type nodeExt struct {
 	draggable  bool
 	acceptDrop func(d Drop) bool
 	onDrop     func(d Drop)
+	version    uint64
+	versioned  bool
 	onKey      func(input.Event) bool
 	shortcuts  []shortcut
 }

@@ -47,6 +47,9 @@ type Root struct {
 	states   map[string]*stateEntry
 	glides   map[string]*anim.Value
 	dnd      dragState
+	dmg      damage
+	bg       gfx.Color
+	hasBg    bool
 }
 
 type Ctx struct{ r *Root }
@@ -94,16 +97,23 @@ func (r *Root) Draw(c *gfx.Canvas) {
 		}
 		r.reveal = ""
 	}
-	r.tree.Paint(c)
-	r.paintFocus(c, r.tree)
-	for _, l := range r.layers {
-		if l.modal {
-			c.FillRect(geom.Rect{W: r.size.W, H: r.size.H}, r.Theme().Color.Scrim)
+	c.Damage = geom.Rect{}
+	for _, dirty := range r.damaged(c) {
+		c.Damage = union(c.Damage, dirty)
+		c.PushClip(dirty)
+		c.FillRect(dirty, r.background())
+		r.tree.Paint(c)
+		r.paintFocus(c, r.tree)
+		for _, l := range r.layers {
+			if l.modal {
+				c.FillRect(geom.Rect{W: r.size.W, H: r.size.H}, r.Theme().Color.Scrim)
+			}
+			l.node.Paint(c)
+			r.paintFocus(c, l.node)
 		}
-		l.node.Paint(c)
-		r.paintFocus(c, l.node)
+		r.paintDrag(c)
+		c.PopClip()
 	}
-	r.paintDrag(c)
 	r.pruneAnims()
 	r.pruneStates()
 	if len(r.glides) > 0 {

@@ -53,7 +53,7 @@ func main() {
 				bg = hover
 			}
 			return ui.Row(
-				ui.Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(10).H(10),
+				ui.Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(10).H(10).Version(1),
 				ui.Col(ui.Label(titles[i], title, foreground), ui.Label(metas[i], meta, muted)).Gap(4).Grow(1),
 			).Key(key).Gap(12).Align(ui.Center).Pad(geom.Insets{Left: 14, Right: 8}).Radius(8).Bg(bg).
 				OnClick(func() { pick = i })
@@ -63,6 +63,7 @@ func main() {
 			rows,
 		).Bg(panel)
 	})
+	root.SetBackground(background)
 
 	err := platform.Run(platform.Options{
 		Name: "Rows",
@@ -77,7 +78,6 @@ func main() {
 				TallTitleBar: true,
 				Background:   panel,
 				Draw: func(c *gfx.Canvas) {
-					c.Clear(background)
 					root.Draw(c)
 					if first {
 						first = false

@@ -30,7 +30,9 @@ func (n *Node) Paint(c *gfx.Canvas) {
 		c.FillRoundRect(n.frame, n.radius, n.bg)
 	}
 	if n.draw != nil {
+		c.PushClip(n.frame.Inset(geom.All(-damageMargin)))
 		n.draw(c, n.frame)
+		c.PopClip()
 	}
 	switch {
 	case n.face != nil && n.wrap && n.label != "":

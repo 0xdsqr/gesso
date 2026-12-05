@@ -43,7 +43,7 @@ func (l *list) view(cx *Ctx) *Node {
 			bg = selected
 		}
 		rows.Add(Row(
-			Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(18).H(18),
+			Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(18).H(18).Version(1),
 			Col(Label(l.titles[i], l.title, fg), Label(l.metas[i], l.meta, muted)).Gap(4).Grow(1),
 			Label("4m", l.meta, muted),
 		).Key(key).H(52).Gap(12).Align(Center).Pad(geom.Insets{Left: 12, Right: 8}).Radius(8).Bg(bg).OnClick(func() {}))
@@ -80,6 +80,7 @@ func benchVirtualFrame(b *testing.B, n int) {
 	r := NewRoot(newList(n).virtual)
 	r.Draw(c)
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -125,6 +126,7 @@ func BenchmarkFrameList1000(b *testing.B) {
 	r := NewRoot(newList(1000).view)
 	r.Draw(c)
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -134,6 +136,7 @@ func BenchmarkFrameList100(b *testing.B) {
 	r := NewRoot(newList(100).view)
 	r.Draw(c)
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -151,6 +154,7 @@ func BenchmarkFrameWrappedText(b *testing.B) {
 	})
 	r.Draw(c)
 	for b.Loop() {
+		r.RepaintAll()
 		r.Draw(c)
 	}
 }
@@ -222,5 +226,21 @@ func BenchmarkShortcut(b *testing.B) {
 	ev := input.Event{Kind: input.KeyDown, Key: 'k', Mods: input.Command}
 	for b.Loop() {
 		r.Handle(ev)
+	}
+}
+
+func BenchmarkHoverRedrawList1000(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r := NewRoot(newList(1000).view)
+	r.Draw(c)
+	moves := []input.Event{
+		{Kind: input.MouseMove, Pos: geom.Point{X: 600, Y: 200}},
+		{Kind: input.MouseMove, Pos: geom.Point{X: 600, Y: 260}},
+	}
+	i := 0
+	for b.Loop() {
+		r.Handle(moves[i&1])
+		r.Draw(c)
+		i++
 	}
 }

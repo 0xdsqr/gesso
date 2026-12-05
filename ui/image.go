@@ -32,7 +32,7 @@ func Image(img *gfx.Image, fit Fit) *Node {
 			c.DrawImage(img, contain(box, float32(w), float32(h)), n.radius)
 		}
 	}
-	return n
+	return n.Version(Mix(uint64(uintptrOf(img)), uint64(fit)))
 }
 
 func contain(box geom.Rect, w, h float32) geom.Rect {
@@ -51,5 +51,5 @@ func Icon(ic *svg.Icon, size float32, col gfx.Color) *Node {
 		return n
 	}
 	n.draw = func(c *gfx.Canvas, r geom.Rect) { ic.Draw(c, r.Inset(n.pad), col) }
-	return n
+	return n.Version(MixColor(uint64(uintptrOf(ic)), col))
 }

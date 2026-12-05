@@ -178,7 +178,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		}
 		p.Close()
 		cv.FillPath(&p, shape)
-	}).Key("pad").H(150).Radius(t.Radius.M).Bg(c.Sunken).Border(1, c.Divider).OnGesture(func(ev input.Event) bool {
+	}).Version(ui.MixColor(ui.MixFloat(ui.MixFloat(0, zoom), angle), shape)).Key("pad").H(150).Radius(t.Radius.M).Bg(c.Sunken).Border(1, c.Divider).OnGesture(func(ev input.Event) bool {
 		switch ev.Kind {
 		case input.Magnify:
 			s.zoom = min(max(s.zoom*(1+ev.Delta.X), 0.3), 2.4)
@@ -431,10 +431,7 @@ func main() {
 
 	if *out != "" {
 		c := gfx.NewCanvas(1960, 1640, 2)
-		draw := func() {
-			c.Clear(root.Theme().Color.Window)
-			root.Draw(c)
-		}
+		draw := func() { root.Draw(c) }
 		draw()
 		at := func(key string) geom.Point {
 			if n := root.Find(key); n != nil {
@@ -506,7 +503,6 @@ func main() {
 				Light:        !t.Dark,
 				Draw: func(c *gfx.Canvas) {
 					apply()
-					c.Clear(root.Theme().Color.Window)
 					root.Draw(c)
 					if first {
 						first = false

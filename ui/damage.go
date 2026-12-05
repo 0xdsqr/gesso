@@ -1,0 +1,255 @@
+package ui
+
+import (
+	"math"
+	"unsafe"
+
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/gfx"
+)
+
+const (
+	damageMargin = 2
+	fnvOffset    = 14695981039346656037
+	fnvPrime     = 1099511628211
+)
+
+type mark struct {
+	r geom.Rect
+	h uint64
+}
+
+type damage struct {
+	prev, cur []mark
+	full      bool
+	size      geom.Size
+	scale     float32
+	canvas    *gfx.Canvas
+	frame     uint64
+	rects     []geom.Rect
+}
+
+func (n *Node) Version(v uint64) *Node {
+	e := n.extra()
+	e.version, e.versioned = v, true
+	return n
+}
+
+func Mix(h uint64, v uint64) uint64 { return (h ^ v) * fnvPrime }
+
+func MixFloat(h uint64, v float32) uint64 { return Mix(h, uint64(math.Float32bits(v))) }
+
+func MixColor(h uint64, c gfx.Color) uint64 {
+	return Mix(h, uint64(c.R)|uint64(c.G)<<8|uint64(c.B)<<16|uint64(c.A)<<24)
+}
+
+func MixString(h uint64, s string) uint64 {
+	for i := 0; i < len(s); i++ {
+		h = (h ^ uint64(s[i])) * fnvPrime
+	}
+	return Mix(h, uint64(len(s)))
+}
+
+func mixRect(h uint64, r geom.Rect) uint64 {
+	h = MixFloat(h, r.X)
+	h = MixFloat(h, r.Y)
+	h = MixFloat(h, r.W)
+	return MixFloat(h, r.H)
+}
+
+func uintptrOf[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
+
+func (r *Root) SetBackground(c gfx.Color) { r.bg, r.hasBg = c, true }
+
+func (r *Root) background() gfx.Color {
+	if r.hasBg {
+		return r.bg
+	}
+	return r.Theme().Color.Window
+}
+
+func (r *Root) RepaintAll() { r.dmg.full = true }
+
+func (n *Node) visual() geom.Rect {
+	vis := n.frame
+	if n.ext != nil && n.ext.shadow.A > 0 {
+		vis = vis.Inset(geom.All(-n.ext.shadowBlur - abs(n.ext.shadowY)))
+	}
+	return vis
+}
+
+func (n *Node) fingerprint(frame uint64) uint64 {
+	h := uint64(fnvOffset)
+	h = mixRect(h, n.frame)
+	h = MixColor(h, n.bg)
+	h = MixColor(h, n.border)
+	h = MixFloat(h, n.borderW)
+	h = MixFloat(h, n.radius)
+	if n.face != nil && n.label != "" {
+		h = Mix(h, uint64(uintptrOf(n.face)))
+		h = MixString(h, n.label)
+		h = MixColor(h, n.fg)
+		h = MixFloat(h, n.leading)
+		h = mixRect(h, geom.Rect{X: n.pad.Top, Y: n.pad.Left, W: n.pad.Bottom, H: n.pad.Right})
+		var flags uint64
+		for i, b := range [...]bool{n.wrap, n.pre, n.center} {
+			if b {
+				flags |= 1 << i
+			}
+		}
+		h = Mix(h, flags)
+	}
+	if e := n.ext; e != nil && e.shadow.A > 0 {
+		h = MixColor(h, e.shadow)
+		h = MixFloat(h, e.shadowBlur)
+		h = MixFloat(h, e.shadowY)
+	}
+	if n.draw != nil {
+		if n.ext != nil && n.ext.versioned {
+			h = mixRect(Mix(h, n.ext.version), geom.Rect{X: n.pad.Top, Y: n.pad.Left, W: n.pad.Bottom, H: n.pad.Right})
+		} else {
+			h = Mix(h, frame)
+		}
+	}
+	return h
+}
+
+func (n *Node) record(out []mark, clip geom.Rect, frame uint64) []mark {
+	vis := n.visual()
+	if n.frame.Empty() || vis.Intersect(clip).Empty() {
+		return out
+	}
+	out = append(out, mark{r: vis.Inset(geom.All(-damageMargin)).Intersect(clip), h: n.fingerprint(frame)})
+	if n.clip {
+		clip = clip.Intersect(n.frame)
+	}
+	for _, c := range n.children {
+		out = c.record(out, clip, frame)
+	}
+	return out
+}
+
+func (r *Root) recordFocus(out []mark, root *Node, window geom.Rect) []mark {
+	if !r.focusVisible || r.focus == "" {
+		return out
+	}
+	n, clip, ok := root.findClipped(r.focus, window)
+	if !ok || !n.focus {
+		return out
+	}
+	w := r.Theme().Size.Focus + damageMargin
+	h := MixString(fnvOffset, r.focus)
+	h = mixRect(h, n.frame)
+	h = MixFloat(h, n.radius)
+	h = MixColor(h, r.Theme().Color.Focus)
+	return append(out, mark{r: n.frame.Inset(geom.All(-w)).Intersect(clip), h: h})
+}
+
+const maxDirty = 8
+
+func (r *Root) damaged(c *gfx.Canvas) []geom.Rect {
+	d := &r.dmg
+	d.frame++
+	window := geom.Rect{W: r.size.W, H: r.size.H}
+	t := r.Theme()
+	out := d.cur[:0]
+	out = append(out, mark{r: window, h: MixColor(fnvOffset, r.background())})
+	out = r.tree.record(out, window, d.frame)
+	out = r.recordFocus(out, r.tree, window)
+	for _, l := range r.layers {
+		if l.modal {
+			out = append(out, mark{r: window, h: MixColor(Mix(fnvOffset, 1), t.Color.Scrim)})
+		}
+		out = l.node.record(out, window, d.frame)
+		out = r.recordFocus(out, l.node, window)
+	}
+	if r.dnd.active {
+		out = append(out, mark{r: window, h: d.frame})
+	}
+	d.cur = out
+	full := d.full || d.canvas != c || d.size != r.size || d.scale != c.Scale
+	d.full, d.canvas, d.size, d.scale = false, c, r.size, c.Scale
+	d.rects = d.rects[:0]
+	add := func(rc geom.Rect) {
+		if rc = snap(rc.Intersect(window), c.Scale); !rc.Empty() {
+			d.rects = addDirty(d.rects, rc)
+		}
+	}
+	if full {
+		add(window)
+	} else {
+		for i, m := range d.cur {
+			if i < len(d.prev) {
+				if p := d.prev[i]; p == m {
+					continue
+				} else {
+					add(p.r)
+				}
+			}
+			add(m.r)
+		}
+		for i := len(d.cur); i < len(d.prev); i++ {
+			add(d.prev[i].r)
+		}
+	}
+	d.prev, d.cur = d.cur, d.prev
+	return d.rects
+}
+
+func area(r geom.Rect) float32 { return r.W * r.H }
+
+func addDirty(rs []geom.Rect, rc geom.Rect) []geom.Rect {
+	for {
+		merged := false
+		for i, o := range rs {
+			u := union(o, rc)
+			if area(u) <= (area(o)+area(rc))*1.25 {
+				rc = u
+				rs = append(rs[:i], rs[i+1:]...)
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			break
+		}
+	}
+	rs = append(rs, rc)
+	for len(rs) > maxDirty {
+		bi, bj, best := 0, 1, float32(-1)
+		for i := range rs {
+			for j := i + 1; j < len(rs); j++ {
+				g := area(union(rs[i], rs[j])) - area(rs[i]) - area(rs[j])
+				if best < 0 || g < best {
+					bi, bj, best = i, j, g
+				}
+			}
+		}
+		u := union(rs[bi], rs[bj])
+		rs = append(rs[:bj], rs[bj+1:]...)
+		rs[bi] = u
+	}
+	return rs
+}
+
+func union(a, b geom.Rect) geom.Rect {
+	switch {
+	case b.Empty():
+		return a
+	case a.Empty():
+		return b
+	}
+	x0, y0 := min(a.X, b.X), min(a.Y, b.Y)
+	return geom.Rect{X: x0, Y: y0, W: max(a.MaxX(), b.MaxX()) - x0, H: max(a.MaxY(), b.MaxY()) - y0}
+}
+
+func snap(r geom.Rect, scale float32) geom.Rect {
+	if r.Empty() {
+		return geom.Rect{}
+	}
+	x0 := float32(math.Floor(float64(r.X*scale))) / scale
+	y0 := float32(math.Floor(float64(r.Y*scale))) / scale
+	x1 := float32(math.Ceil(float64(r.MaxX()*scale))) / scale
+	y1 := float32(math.Ceil(float64(r.MaxY()*scale))) / scale
+	return geom.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}

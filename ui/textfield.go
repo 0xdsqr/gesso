@@ -566,9 +566,23 @@ func (f *TextField) prepare(face *text.Face, mask rune) {
 	f.cursor, f.anchor = min(f.cursor, len(f.text)), min(f.anchor, len(f.text))
 }
 
+func (f *TextField) version(st TextFieldStyle, placeholder string, focused bool) uint64 {
+	h := Mix(uint64(f.rev), uint64(f.cursor)<<32|uint64(f.anchor))
+	h = Mix(h, uint64(uintptrOf(st.Face))|uint64(st.Mask)<<48)
+	if focused {
+		h = Mix(h, 1)
+	}
+	h = MixFloat(h, f.scrollX)
+	for _, c := range [...]gfx.Color{st.Text, st.Placeholder, st.Caret, st.Selection} {
+		h = MixColor(h, c)
+	}
+	return MixString(h, placeholder)
+}
+
 func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *Node {
 	f.prepare(st.Face, st.Mask)
 	m := st.Face.Metrics()
+	ver := f.version(st, placeholder, focused)
 	return Draw(func(c *gfx.Canvas, r geom.Rect) {
 		f.rect = r
 		y := r.Y + (r.H-m.LineHeight)/2
@@ -599,7 +613,7 @@ func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *N
 			c.FillRect(geom.Rect{X: x0 + f.carets[f.cursor], Y: y + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 		}
 		c.PopClip()
-	}).H(m.LineHeight).Cursor(input.CursorText)
+	}).H(m.LineHeight).Cursor(input.CursorText).Version(ver)
 }
 
 func (f *TextField) wrap(face *text.Face, width float32) {
@@ -648,6 +662,7 @@ func wrapArea(txt []rune, carets []float32, width float32, out []span) []span {
 
 func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool, width, lineHeight float32, minLines int) *Node {
 	f.lineH = lineHeight
+	ver := MixFloat(Mix(f.version(st, placeholder, focused), uint64(minLines)), lineHeight)
 	node := Draw(func(c *gfx.Canvas, r geom.Rect) {
 		f.rect = r
 		f.wrap(st.Face, r.W)
@@ -682,7 +697,7 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 				c.FillRect(geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 			}
 		}
-	}).Cursor(input.CursorText)
+	}).Cursor(input.CursorText).Version(ver)
 	height := func(w float32) float32 {
 		f.wrap(st.Face, w)
 		return float32(max(len(f.lines), minLines)) * lineHeight

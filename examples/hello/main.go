@@ -67,7 +67,6 @@ func main() {
 				Background:   t.Color.Window,
 				Light:        !t.Dark,
 				Draw: func(c *gfx.Canvas) {
-					c.Clear(root.Theme().Color.Window)
 					root.Draw(c)
 					if first {
 						first = false
