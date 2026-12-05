@@ -148,9 +148,15 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	case input.MouseMove:
 		r.pointer, r.hasPointer = ev.Pos, true
 		if r.dragKey != "" {
-			if n := r.find(r.dragKey); n != nil && n.ext != nil && n.ext.onDrag != nil {
-				n.ext.onDrag(ev.Pos, n.frame)
-				return true, true
+			if n := r.find(r.dragKey); n != nil && n.ext != nil {
+				switch {
+				case n.ext.onPointer != nil:
+					n.ext.onPointer(ev, n.frame)
+					return true, true
+				case n.ext.onDrag != nil:
+					n.ext.onDrag(ev.Pos, n.frame)
+					return true, true
+				}
 			}
 		}
 		return true, r.setHover(r.hit(ev.Pos))
@@ -180,11 +186,17 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		hit := r.hit(ev.Pos)
 		r.press = keyOf(hit)
 		r.hoverAt = time.Now()
-		if hit != nil && hit.ext != nil && hit.ext.onDrag != nil {
-			r.dragKey = hit.key
-			hit.ext.onDrag(ev.Pos, hit.frame)
-		}
 		changed := r.setFocus(keyOf(r.top(ev.Pos).focusAt(ev.Pos)), false)
+		if hit != nil && hit.ext != nil {
+			switch {
+			case hit.ext.onPointer != nil:
+				r.dragKey = hit.key
+				hit.ext.onPointer(ev, hit.frame)
+			case hit.ext.onDrag != nil:
+				r.dragKey = hit.key
+				hit.ext.onDrag(ev.Pos, hit.frame)
+			}
+		}
 		return r.press != "" || changed, r.press != "" || changed
 	case input.MouseUp:
 		if ev.Button != input.ButtonLeft || r.press == "" {
@@ -194,6 +206,11 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		pressed := r.press
 		r.press = ""
 		dragged := r.dragKey != ""
+		if dragged {
+			if d := r.find(r.dragKey); d != nil && d.ext != nil && d.ext.onPointer != nil {
+				d.ext.onPointer(ev, d.frame)
+			}
+		}
 		r.dragKey = ""
 		if n != nil && n.key == pressed && !dragged {
 			if ev.Clicks == 2 && n.ext != nil && n.ext.onDouble != nil {
@@ -262,7 +279,7 @@ func (n *Node) hit(p geom.Point) *Node {
 			return h
 		}
 	}
-	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDrag != nil || n.ext.tooltip != "")) {
+	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.tooltip != "")) {
 		return n
 	}
 	return nil

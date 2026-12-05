@@ -133,6 +133,7 @@ type nodeExt struct {
 	shadowY    float32
 	onDouble   func()
 	onDrag     func(p geom.Point, frame geom.Rect)
+	onPointer  func(ev input.Event, frame geom.Rect)
 	onKey      func(input.Event) bool
 	shortcuts  []shortcut
 }
@@ -157,6 +158,11 @@ func (n *Node) OnDrag(fn func(p geom.Point, frame geom.Rect)) *Node {
 	if n.cursor == input.CursorDefault {
 		n.cursor = input.CursorPointer
 	}
+	return n
+}
+
+func (n *Node) OnPointer(fn func(ev input.Event, frame geom.Rect)) *Node {
+	n.extra().onPointer = fn
 	return n
 }
 
