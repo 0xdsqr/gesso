@@ -1,6 +1,7 @@
 package gfx
 
 import (
+	"image"
 	"testing"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -192,5 +193,50 @@ func BenchmarkFillScrimRetinaWindow(b *testing.B) {
 	scrim := Hex(0x000000).WithAlpha(0.4)
 	for b.Loop() {
 		c.FillRect(geom.Rect{W: float32(retinaW) / retinaScale, H: float32(retinaH) / retinaScale}, scrim)
+	}
+}
+
+func photo(w, h int) *Image {
+	m := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range m.Pix {
+		m.Pix[i] = byte(i * 7)
+	}
+	for i := 3; i < len(m.Pix); i += 4 {
+		m.Pix[i] = 255
+	}
+	return NewImage(m)
+}
+
+func BenchmarkDrawImagePhoto(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	img := photo(2400, 1600)
+	r := geom.Rect{X: 40, Y: 40, W: 600, H: 400}
+	c.DrawImage(img, r, 0)
+	for b.Loop() {
+		c.DrawImage(img, r, 0)
+	}
+}
+
+func BenchmarkDrawImageRounded(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	img := photo(256, 256)
+	r := geom.Rect{X: 40, Y: 40, W: 48, H: 48}
+	c.DrawImageCover(img, r, 24)
+	for b.Loop() {
+		c.DrawImageCover(img, r, 24)
+	}
+}
+
+func BenchmarkResamplePhoto(b *testing.B) {
+	img := photo(2400, 1600)
+	for b.Loop() {
+		resample(img.pix, img.w, img.h, 1200, 800)
+	}
+}
+
+func BenchmarkResampleIcon(b *testing.B) {
+	img := photo(256, 256)
+	for b.Loop() {
+		resample(img.pix, img.w, img.h, 96, 96)
 	}
 }
