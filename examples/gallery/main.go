@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,6 +76,9 @@ type state struct {
 	win        *platform.Window
 	picked     string
 	swatch     gfx.Color
+	zoom       float32
+	angle      float32
+	hue        int
 }
 
 func (s *state) dark() bool {
@@ -152,6 +156,41 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		peopleRow.Add(row(ui.Image(avatars[i], ui.Cover).W(28).H(28).Radius(14), ui.Label(name, t.Type.Body, c.Text)).Grow(1))
 	}
 	media := section("ICONS AND IMAGES", iconRow.Gap(t.Space.L), peopleRow)
+
+	shapes := []gfx.Color{c.Accent, gfx.Hex(0x22c55e), gfx.Hex(0xf97316), gfx.Hex(0x06b6d4)}
+	shape := shapes[(s.hue%len(shapes)+len(shapes))%len(shapes)]
+	zoom, angle := s.zoom, s.angle
+	pad := ui.Draw(func(cv *gfx.Canvas, r geom.Rect) {
+		cx0, cy0 := r.X+r.W/2, r.Y+r.H/2
+		half := 28 * zoom
+		a := float64(angle) * math.Pi / 180
+		cs, sn := float32(math.Cos(a)), float32(math.Sin(a))
+		var p gfx.Path
+		for i, d := range [4][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
+			x, y := cx0+(d[0]*cs-d[1]*sn)*half, cy0+(d[0]*sn+d[1]*cs)*half
+			if i == 0 {
+				p.MoveTo(x, y)
+			} else {
+				p.LineTo(x, y)
+			}
+		}
+		p.Close()
+		cv.FillPath(&p, shape)
+	}).Key("pad").H(150).Radius(t.Radius.M).Bg(c.Sunken).Border(1, c.Divider).OnGesture(func(ev input.Event) bool {
+		switch ev.Kind {
+		case input.Magnify:
+			s.zoom = min(max(s.zoom*(1+ev.Delta.X), 0.3), 2.4)
+		case input.Rotate:
+			s.angle -= ev.Delta.X
+		case input.SmartMagnify:
+			s.zoom, s.angle = 1, 0
+		case input.Swipe:
+			s.hue -= int(ev.Delta.X + ev.Delta.Y)
+		}
+		return true
+	})
+	trackpad := section("TRACKPAD", pad,
+		ui.Label(fmt.Sprintf("Pinch to zoom (%d%%), rotate (%d°), swipe to recolour, double-tap with two fingers to reset", int(s.zoom*100+0.5), int(math.Round(float64(-s.angle)))), t.Type.Small, c.TextSubtle))
 
 	choices := section("CHOICES",
 		row(
@@ -307,7 +346,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Row(ui.Label("Gallery", t.Type.Title, c.Text)).H(52).Align(ui.Center).Pad(geom.Insets{Left: 92}).DragWindow(),
 		ui.Col(
 			ui.Row(
-				ui.Col(buttons, toggles, status, media).Gap(t.Space.XL).Grow(1),
+				ui.Col(buttons, toggles, status, media, trackpad).Gap(t.Space.XL).Grow(1),
 				ui.Col(choices, inputs, overlays, dialogs).Gap(t.Space.XL).Grow(1),
 			).Gap(t.Space.XL).Align(ui.Start),
 			lists,
@@ -326,7 +365,7 @@ func main() {
 	hover := flag.String("hover", "", "key to hover long enough for its tooltip")
 	flag.Parse()
 
-	s := &state{notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6)}
+	s := &state{notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6), zoom: 1}
 	for i := range 10000 {
 		s.items = append(s.items, "Item "+strconv.Itoa(i+1))
 	}
