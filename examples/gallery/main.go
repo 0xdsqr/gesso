@@ -509,7 +509,8 @@ func main() {
 						perf.Record("first-draw")
 					}
 				},
-				Event: func(ev input.Event) bool { return root.Dispatch(ev, win) },
+				Event:     func(ev input.Event) bool { return root.Dispatch(ev, win) },
+				TextInput: root.TextInput,
 				FirstFrame: func() {
 					perf.Record("first-frame")
 					if *probe {
