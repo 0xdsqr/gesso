@@ -34,6 +34,6 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
 - [ ] **Windows.** Win32 windows, input and clipboard.
 - [ ] **GPU rendering.** An optional Metal backend for large or animated windows.
-- [ ] **Documentation and tests.** Doc comments on every exported name, unit tests, and a gallery of examples.
+- [x] **Documentation and tests.** Doc comments on every exported name, unit tests, and a gallery of examples.
 - [ ] **A first release.** A stable `v0.1` API with semantic versioning.
 - [ ] **Infinite canvas.** A pannable, zoomable surface that holds tiles and panels, arranged like a tiling window manager inside one window, with pinch and scroll to move around.
