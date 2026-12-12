@@ -25,7 +25,7 @@ type Checkbox struct {
 func (b Checkbox) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
-	on := cx.Animate(key, boolf(b.Checked), toggleFor)
+	on := cx.Animate(key+":check", boolf(b.Checked), toggleFor)
 	edge, fill, mark, label := c.TextSubtle, c.Accent, c.TextOnAccent, c.Text
 	if cx.Hovered(key) && !b.Disabled {
 		edge = c.TextMuted
@@ -73,7 +73,7 @@ type Switch struct {
 func (s Switch) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
-	pos := cx.Animate(key, boolf(s.On), toggleFor)
+	pos := cx.Animate(key+":switch", boolf(s.On), toggleFor)
 	off := gfx.Lerp(c.Border, c.TextSubtle, 0.45)
 	on := c.Accent
 	if cx.Hovered(key) && !s.Disabled {

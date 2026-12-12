@@ -35,6 +35,8 @@ func fade(c gfx.Color, f float32) gfx.Color {
 
 func clamp(v, lo, hi float32) float32 { return min(max(v, lo), hi) }
 
+func abs(v float32) float32 { return max(v, -v) }
+
 const disabledAlpha = 0.45
 
 func funcID[F any](f F) uint64 { return uint64(*(*uintptr)(unsafe.Pointer(&f))) }

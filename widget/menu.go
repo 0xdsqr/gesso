@@ -86,14 +86,18 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 	if m.Width > 0 {
 		list.W(m.Width)
 	}
+	hovered := false
 	for i, it := range m.Items {
 		if it.Separator {
 			list.Add(ui.Col(ui.Col().H(1).Bg(c.Divider)).H(9).Pad(geom.Insets{Top: 4, Left: 6, Right: 6}))
 			continue
 		}
 		k := key + ":" + strconv.Itoa(i)
-		if cx.Hovered(k) && st.hover != k {
-			st.hover, st.active = k, i
+		if cx.Hovered(k) {
+			hovered = true
+			if st.hover != k {
+				st.hover, st.active = k, i
+			}
 		}
 		fg, sub, bg := c.Text, c.TextSubtle, gfx.Color{}
 		if it.Danger {
@@ -127,6 +131,11 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 			row.Cursor(input.CursorDefault)
 		}
 		list.Add(row)
+	}
+	if !hovered {
+		// Forget the item the pointer left, so coming back to it makes it
+		// active again after the arrow keys moved on.
+		st.hover = ""
 	}
 	return list.OnKey(func(ev input.Event) bool {
 		if ev.Mods&^input.Shift != 0 {

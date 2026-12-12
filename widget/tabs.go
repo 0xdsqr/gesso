@@ -85,7 +85,7 @@ func (p Progress) Node(cx *ui.Ctx) *ui.Node {
 	value, phase := clamp(p.Value, 0, 1), float32(0)
 	if p.Indeterminate {
 		cx.KeepAnimating()
-		phase = float32(time.Now().UnixNano()%int64(sweep)) / float32(sweep)
+		phase = float32(cx.Now().UnixNano()%int64(sweep)) / float32(sweep)
 	}
 	indeterminate, fill := p.Indeterminate, c.Accent
 	return ui.Draw(func(cv *gfx.Canvas, r geom.Rect) {

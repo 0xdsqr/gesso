@@ -18,9 +18,9 @@ type Slider struct {
 	// Max is the value at the right end. A Max not above Min is treated as
 	// Min+1.
 	Max float32
-	// Step, if positive, snaps values to multiples of Step from Min and sets the
-	// arrow-key increment. Zero gives continuous values and arrow keys that move
-	// by a hundredth of the range.
+	// Step, if positive, snaps values to multiples of Step from Min, or to Max,
+	// and the arrow keys move to the next of these. Zero gives continuous values
+	// and arrow keys that move by a hundredth of the range.
 	Step float32
 	// Disabled greys the slider out and ignores input.
 	Disabled bool
@@ -57,18 +57,21 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 	if s.Disabled {
 		return n
 	}
+	// With a Step the slider stops at multiples of Step from Min, and at Max
+	// even when Step does not divide the range.
 	set := func(v float32) {
 		if s.Step > 0 {
-			v = s.Min + float32(math.Round(float64((v-s.Min)/s.Step)))*s.Step
+			top := s.Min + float32(math.Floor(float64((s.Max-s.Min)/s.Step)))*s.Step
+			g := min(s.Min+float32(math.Round(float64((v-s.Min)/s.Step)))*s.Step, top)
+			if s.Max-v < abs(v-g) {
+				g = s.Max
+			}
+			v = g
 		}
 		v = clamp(v, s.Min, s.Max)
 		if v != s.Value {
 			onChange(v)
 		}
-	}
-	step := s.Step
-	if step <= 0 {
-		step = (s.Max - s.Min) / 100
 	}
 	return n.OnDrag(func(p geom.Point, f geom.Rect) {
 		set(s.Min + clamp((p.X-f.X-knob/2)/max(f.W-knob, 1), 0, 1)*(s.Max-s.Min))
@@ -78,9 +81,9 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 		}
 		switch ev.Key {
 		case input.KeyArrowLeft, input.KeyArrowDown:
-			set(s.Value - step)
+			set(s.next(-1))
 		case input.KeyArrowRight, input.KeyArrowUp:
-			set(s.Value + step)
+			set(s.next(1))
 		case input.KeyHome:
 			set(s.Min)
 		case input.KeyEnd:
@@ -90,4 +93,22 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 		}
 		return true
 	})
+}
+
+// next returns the value an arrow key moves to in direction dir: the next
+// stop with a Step, or a hundredth of the range without.
+func (s Slider) next(dir float32) float32 {
+	if s.Step <= 0 {
+		return s.Value + dir*(s.Max-s.Min)/100
+	}
+	at := (s.Value - s.Min) / s.Step
+	if r := float32(math.Round(float64(at))); abs(at-r) < 1e-3 {
+		at = r
+	}
+	if dir > 0 {
+		at = float32(math.Floor(float64(at))) + 1
+	} else {
+		at = float32(math.Ceil(float64(at))) - 1
+	}
+	return s.Min + at*s.Step
 }

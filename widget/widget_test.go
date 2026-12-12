@@ -2,6 +2,7 @@ package widget
 
 import (
 	"testing"
+	"time"
 
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
@@ -351,5 +352,109 @@ func TestDialogEscape(t *testing.T) {
 	a.key(input.KeyEscape, 0, "")
 	if dismissed != 1 {
 		t.Errorf("Escape dismissed %d times", dismissed)
+	}
+}
+
+func TestMenuForgetsHoverWhenPointerLeaves(t *testing.T) {
+	ran := ""
+	a := newApp(func(cx *ui.Ctx) *ui.Node {
+		cx.Overlay(ui.Overlay{At: geom.Rect{X: 10, Y: 10}}, func() *ui.Node {
+			return Menu{Items: []MenuItem{
+				{Label: "A", Run: func() { ran = "a" }},
+				{Label: "B", Run: func() { ran = "b" }},
+				{Label: "C", Run: func() { ran = "c" }},
+			}, Width: 120}.Node(cx, "m", func() {})
+		})
+		return ui.Col()
+	})
+	first := a.centre("m:0")
+	a.send(input.Event{Kind: input.MouseMove, Pos: first})
+	a.key(input.KeyArrowDown, 0, "")
+	a.key(input.KeyArrowDown, 0, "")
+	a.send(input.Event{Kind: input.MouseMove, Pos: geom.Point{X: 500, Y: 350}})
+	a.send(input.Event{Kind: input.MouseMove, Pos: first})
+	a.key(input.KeyEnter, 0, "")
+	if ran != "a" {
+		t.Errorf("pointer back on A but Return ran %q", ran)
+	}
+}
+
+func TestDialogTakesKeysFromFocusedInput(t *testing.T) {
+	var f ui.TextField
+	open, submitted := false, ""
+	a := newApp(func(cx *ui.Ctx) *ui.Node {
+		if open {
+			Dialog{Title: "Discard?", Actions: []*ui.Node{Button{Label: "OK"}.Node(cx, "ok", func() {})}}.Show(cx, "dlg", func() { open = false })
+		}
+		return ui.Col(TextInput{Field: &f, OnSubmit: func(s string) { submitted = s }}.Node(cx, "in"))
+	})
+	a.click("in")
+	open = true
+	a.r.Draw(a.c)
+	a.key('x', 0, "x")
+	a.key(input.KeyEnter, 0, "")
+	if f.Text() != "" || submitted != "" {
+		t.Errorf("typing went behind the dialog: field %q, submitted %q", f.Text(), submitted)
+	}
+	a.key(input.KeyEscape, 0, "")
+	a.key('y', 0, "y")
+	if open || f.Text() != "y" {
+		t.Errorf("after Escape: open %v, field %q", open, f.Text())
+	}
+}
+
+func TestSliderStepNotDividingRange(t *testing.T) {
+	v := float32(6)
+	a := newApp(func(cx *ui.Ctx) *ui.Node {
+		return ui.Col(Slider{Value: v, Min: 0, Max: 10, Step: 3}.Node(cx, "s", func(x float32) { v = x }))
+	})
+	a.r.Focus("s")
+	for _, s := range []struct {
+		name string
+		key  input.Key
+		want float32
+	}{
+		{"Right", input.KeyArrowRight, 9},
+		{"Right", input.KeyArrowRight, 10},
+		{"Right at Max", input.KeyArrowRight, 10},
+		{"Left from Max", input.KeyArrowLeft, 9},
+		{"Home", input.KeyHome, 0},
+		{"Left at Min", input.KeyArrowLeft, 0},
+		{"End", input.KeyEnd, 10},
+	} {
+		a.key(s.key, 0, "")
+		if v != s.want {
+			t.Errorf("after %s the value is %v, want %v", s.name, v, s.want)
+			v = s.want
+			a.r.Draw(a.c)
+		}
+	}
+	f := a.r.Find("s").Frame()
+	v = 0
+	a.r.Draw(a.c)
+	p := geom.Point{X: f.MaxX() - 1, Y: f.Y + f.H/2}
+	a.send(input.Event{Kind: input.MouseDown, Pos: p, Clicks: 1}, input.Event{Kind: input.MouseUp, Pos: p, Clicks: 1})
+	if v != 10 {
+		t.Errorf("pressing the right end gave %v, want Max", v)
+	}
+	p.X = f.X + knob/2 + (f.W-knob)*0.85
+	a.send(input.Event{Kind: input.MouseDown, Pos: p, Clicks: 1}, input.Event{Kind: input.MouseUp, Pos: p, Clicks: 1})
+	if v != 9 {
+		t.Errorf("pressing at 8.5 gave %v, want the nearest stop 9", v)
+	}
+}
+
+func TestToggleAnimationsDoNotShareKeys(t *testing.T) {
+	a := newApp(func(cx *ui.Ctx) *ui.Node {
+		cx.Animate("c", 0.5, time.Second)
+		cx.Animate("s", 0.5, time.Second)
+		return ui.Col(
+			Checkbox{Label: "C"}.Node(cx, "c", func(bool) {}),
+			Switch{Label: "S"}.Node(cx, "s", func(bool) {}),
+		)
+	})
+	a.r.Draw(a.c)
+	if a.r.Animating() {
+		t.Error("a checkbox or switch fights an animation with its key")
 	}
 }
