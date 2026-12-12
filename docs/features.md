@@ -28,7 +28,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Colour emoji.** Apple Color Emoji bitmaps at the nearest size, with skin tones, flags, keycaps, joined sequences and emoji presentation selectors.
 - [ ] **Text shaping.** Ligatures, combining marks, right-to-left scripts, and emoji families.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
-- [ ] **Drag out.** Drag files and text from the app into other apps.
+- [x] **Drag out.** Drag files and text from the app into other apps.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
 - [ ] **App packaging.** Build a signed and notarized `.app` with its icon from Nix.
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
