@@ -10,6 +10,8 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
+// Font is a parsed TrueType or OpenType font. A Font may be shared between
+// goroutines.
 type Font struct {
 	sf       *sfnt.Font
 	name     string
@@ -32,6 +34,9 @@ type faceKey struct {
 	bold bool
 }
 
+// Parse reads a font from TrueType, OpenType or collection data, using the
+// first font in a collection that has Latin glyphs. name is used in error
+// messages and returned by [Font.Name]. data must not be changed afterwards.
 func Parse(data []byte, name string) (*Font, error) {
 	c, err := sfnt.ParseCollection(data)
 	if err != nil {
@@ -50,6 +55,7 @@ func Parse(data []byte, name string) (*Font, error) {
 	return nil, fmt.Errorf("text: %s: no usable font in file", name)
 }
 
+// Load memory-maps and parses the font file at path. [Font.Close] unmaps it.
 func Load(path string) (*Font, error) {
 	data, err := mapFile(path)
 	if err != nil {
@@ -64,6 +70,8 @@ func Load(path string) (*Font, error) {
 	return f, nil
 }
 
+// Close releases a font returned by [Load]. Faces from it must not be used
+// afterwards. Closing a shared system or fallback font does nothing.
 func (f *Font) Close() error {
 	if f.shared || f.data == nil {
 		return nil
@@ -76,14 +84,19 @@ func (f *Font) Close() error {
 	return unmapFile(data)
 }
 
+// Fallback returns the bundled Go Regular font, shared by every caller.
 func Fallback() *Font {
 	return sharedFont("goregular", func() *Font { return mustParse(goregular.TTF, "goregular") })
 }
 
+// FallbackMono returns the bundled Go Mono font, shared by every caller.
 func FallbackMono() *Font {
 	return sharedFont("gomono", func() *Font { return mustParse(gomono.TTF, "gomono") })
 }
 
+// SystemUI returns the platform's interface font, SF on macOS, shared by
+// every caller. The GESSO_FONT environment variable names a font file to use
+// instead. When neither is found it returns the Go Regular font.
 func SystemUI() *Font {
 	override := os.Getenv("GESSO_FONT")
 	return sharedFont("ui:"+override, func() *Font {
@@ -94,6 +107,9 @@ func SystemUI() *Font {
 	})
 }
 
+// SystemMono returns the platform's monospaced font, SF Mono on macOS, shared
+// by every caller. The GESSO_MONO_FONT environment variable names a font file
+// to use instead. When neither is found it returns the Go Mono font.
 func SystemMono() *Font {
 	override := os.Getenv("GESSO_MONO_FONT")
 	return sharedFont("mono:"+override, func() *Font {
@@ -163,10 +179,13 @@ func fallbackFont(i int) *Font {
 	return fallbacks.fonts[i]
 }
 
+// Name returns the name or path the font was loaded with.
 func (f *Font) Name() string { return f.name }
 
+// Face returns the font at size points.
 func (f *Font) Face(size float32) *Face { return f.face(faceKey{size, false}) }
 
+// Bold returns the font at size points, emboldened by thickening its glyphs.
 func (f *Font) Bold(size float32) *Face { return f.face(faceKey{size, true}) }
 
 func (f *Font) face(k faceKey) *Face {

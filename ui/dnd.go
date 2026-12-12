@@ -8,11 +8,16 @@ import (
 
 const dragSlop = 4
 
+// Drop describes something dropped, or about to be dropped, on a node.
 type Drop struct {
-	Data  any
+	// Data is the value given to [Node.Draggable] for a drag within the window.
+	Data any
+	// Paths are file paths dragged from another app.
 	Paths []string
-	Text  string
-	At    geom.Point
+	// Text is text dragged from another app.
+	Text string
+	// At is the pointer position in window coordinates.
+	At geom.Point
 }
 
 type dragState struct {
@@ -26,25 +31,36 @@ type dragState struct {
 	ext      Drop
 }
 
+// Draggable lets the node be dragged to a node with [Node.OnDrop], carrying
+// data. A drag starts once the pointer moves a few points while pressed, and
+// a copy of the node, with a shadow, follows the pointer. The node needs a key.
 func (n *Node) Draggable(data any) *Node {
 	e := n.extra()
 	e.draggable, e.dragData = true, data
 	return n
 }
 
+// OnDrop makes the node a drop target. accept is asked whether to take each
+// drag as it passes over, and drop is called when an accepted drag is
+// released over the node. Drags from other apps arrive with Paths or Text
+// set. The node needs a key.
 func (n *Node) OnDrop(accept func(d Drop) bool, drop func(d Drop)) *Node {
 	e := n.extra()
 	e.acceptDrop, e.onDrop = accept, drop
 	return n
 }
 
+// Dragging reports whether the node with key is being dragged.
 func (cx *Ctx) Dragging(key string) bool {
 	d := &cx.r.dnd
 	return key != "" && d.active && d.src == key
 }
 
+// DragActive reports whether anything is being dragged over the window.
 func (cx *Ctx) DragActive() bool { return cx.r.dnd.active || cx.r.dnd.external }
 
+// DropHover reports whether an accepted drag is over the drop target with
+// key.
 func (cx *Ctx) DropHover(key string) bool {
 	d := &cx.r.dnd
 	return key != "" && d.target == key && (d.active || d.external)

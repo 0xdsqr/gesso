@@ -10,12 +10,18 @@ import (
 
 const toggleFor = 140 * time.Millisecond
 
+// Checkbox is a box that is ticked or not, with a label.
 type Checkbox struct {
-	Label    string
-	Checked  bool
+	// Label is shown after the box; clicking it toggles the box too.
+	Label string
+	// Checked is whether the box is ticked.
+	Checked bool
+	// Disabled greys the checkbox out and ignores clicks.
 	Disabled bool
 }
 
+// Node returns the checkbox, calling onChange with the new state when it is
+// clicked or activated from the keyboard. The box fills in as it is ticked.
 func (b Checkbox) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -52,12 +58,18 @@ func (b Checkbox) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	return n.OnClick(func() { onChange(!checked) }).Focusable()
 }
 
+// Switch is an on/off toggle with a label, for settings that apply at once.
 type Switch struct {
-	Label    string
-	On       bool
+	// Label is shown after the switch; clicking it toggles the switch too.
+	Label string
+	// On is whether the switch is on.
+	On bool
+	// Disabled greys the switch out and ignores clicks.
 	Disabled bool
 }
 
+// Node returns the switch, calling onChange with the new state when it is
+// clicked or activated from the keyboard. The knob slides between states.
 func (s Switch) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color

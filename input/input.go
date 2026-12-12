@@ -1,55 +1,99 @@
+// Package input defines the platform-neutral events a window delivers to
+// the UI: mouse, scroll, keyboard, trackpad gestures, drag and drop, and
+// input method composition.
 package input
 
 import "github.com/0xdsqr/gesso/geom"
 
+// Kind says what an [Event] describes and which of its fields are set.
 type Kind uint8
 
 const (
+	// MouseMove is the pointer moving, with or without a button held.
 	MouseMove Kind = iota + 1
+	// MouseDown is a button press. Clicks counts presses in quick succession.
 	MouseDown
+	// MouseUp is a button release.
 	MouseUp
+	// MouseLeave is the pointer leaving the window.
 	MouseLeave
+	// Scroll is a wheel or trackpad scroll by Delta, with Phase, Momentum
+	// and Precise describing where it came from.
 	Scroll
+	// KeyDown is a key press. Key names the key and Text holds any
+	// characters it types.
 	KeyDown
+	// Magnify is a pinch, with the change in scale in Delta.X.
 	Magnify
+	// Rotate is a two-finger rotation, in degrees counter-clockwise, in
+	// Delta.X.
 	Rotate
+	// Swipe is a trackpad swipe, with its direction in Delta.
 	Swipe
+	// SmartMagnify is a two-finger double tap asking to zoom in or out.
 	SmartMagnify
+	// DragEnter is a drag from another app entering the window. Paths or
+	// Text holds what is being dragged.
 	DragEnter
+	// DragMove is a drag from another app moving over the window.
 	DragMove
+	// DragLeave is a drag from another app leaving the window or being
+	// cancelled.
 	DragLeave
+	// DragDrop is a drag from another app being dropped on the window.
 	DragDrop
+	// Compose carries input method text that is still being composed.
+	// Text is the marked text; an empty Text ends composition.
 	Compose
 )
 
+// Phase is the stage of a continuous gesture or trackpad scroll.
 type Phase uint8
 
 const (
+	// PhaseNone means the event is not part of a phased gesture, such as a
+	// notched mouse wheel.
 	PhaseNone Phase = iota
+	// PhaseBegan is the first event of a gesture.
 	PhaseBegan
+	// PhaseChanged is a gesture continuing.
 	PhaseChanged
+	// PhaseEnded is a gesture finishing or being cancelled.
 	PhaseEnded
 )
 
+// Button identifies a mouse button.
 type Button uint8
 
 const (
+	// ButtonLeft is the primary button.
 	ButtonLeft Button = iota
+	// ButtonRight is the secondary button.
 	ButtonRight
+	// ButtonMiddle is the middle button or wheel press.
 	ButtonMiddle
 )
 
+// Modifiers is a set of modifier keys held during an event.
 type Modifiers uint8
 
 const (
+	// Shift is the Shift key.
 	Shift Modifiers = 1 << iota
+	// Control is the Control key.
 	Control
+	// Option is the Option (Alt) key.
 	Option
+	// Command is the Command key.
 	Command
 )
 
+// Key identifies a key. Printable keys are their lower-case rune; keys that
+// type nothing have the named values below, placed above the Unicode range
+// so they never collide with a rune.
 type Key rune
 
+// Named keys.
 const (
 	KeyEnter Key = 0x110000 + iota
 	KeyEscape
@@ -67,29 +111,50 @@ const (
 	KeySpace
 )
 
+// Event is one input event. Which fields are set depends on Kind.
 type Event struct {
-	Kind   Kind
-	Pos    geom.Point
+	// Kind says what happened.
+	Kind Kind
+	// Pos is the pointer position in window coordinates.
+	Pos geom.Point
+	// Button is the mouse button for MouseDown and MouseUp.
 	Button Button
+	// Clicks counts presses in quick succession: 2 for a double click.
 	Clicks int
 
-	Delta    geom.Point
-	Phase    Phase
+	// Delta is the scroll distance in points, or the gesture amount for
+	// Magnify, Rotate and Swipe.
+	Delta geom.Point
+	// Phase is the stage of a trackpad scroll or gesture.
+	Phase Phase
+	// Momentum reports that a scroll is inertia after the fingers lifted.
 	Momentum bool
-	Precise  bool
+	// Precise reports pixel-precise deltas from a trackpad or Magic Mouse,
+	// rather than notched wheel lines.
+	Precise bool
 
-	Key    Key
-	Mods   Modifiers
+	// Key is the key pressed for KeyDown.
+	Key Key
+	// Mods are the modifier keys held.
+	Mods Modifiers
+	// Repeat reports that a KeyDown comes from the key being held down.
 	Repeat bool
 
-	Text  string
+	// Text is typed characters for KeyDown, marked text for Compose, or
+	// dragged text for drag events.
+	Text string
+	// Paths are the file paths being dragged for drag events.
 	Paths []string
 }
 
+// Cursor is the pointer shape a window shows.
 type Cursor uint8
 
 const (
+	// CursorDefault is the arrow.
 	CursorDefault Cursor = iota
+	// CursorPointer is the pointing hand used over links and buttons.
 	CursorPointer
+	// CursorText is the I-beam used over editable text.
 	CursorText
 )

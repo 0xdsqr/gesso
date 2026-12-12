@@ -13,6 +13,10 @@ type listSpec struct {
 	first int
 }
 
+// List returns a vertically scrolling list of count rows, each rowHeight
+// points tall. Only the rows in view are built, by calling row with their
+// index, so a list costs the same whatever its length. It has no height of
+// its own, so give it one with [Node.H] or [Node.Grow]. The list needs a key.
 func List(count int, rowHeight float32, row func(i int) *Node) *Node {
 	n := newNode()
 	n.axis, n.scroll, n.clip = Vertical, true, true
@@ -54,6 +58,7 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 	}
 }
 
+// RevealRow scrolls the list with listKey just enough to show row i.
 func (r *Root) RevealRow(listKey string, i int) {
 	if r.tree == nil {
 		return

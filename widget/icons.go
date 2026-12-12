@@ -5,6 +5,8 @@ import (
 	"github.com/0xdsqr/gesso/gfx"
 )
 
+// CheckIcon draws a tick mark filling r, for use as a [Button] or [MenuItem]
+// icon.
 func CheckIcon(c *gfx.Canvas, r geom.Rect, col gfx.Color) {
 	var p gfx.Path
 	p.MoveTo(r.X+r.W*0.2, r.Y+r.H*0.52)
@@ -13,6 +15,7 @@ func CheckIcon(c *gfx.Canvas, r geom.Rect, col gfx.Color) {
 	c.StrokePath(&p, 1.6, col)
 }
 
+// ChevronDownIcon draws a downward chevron filling r, as on a [Select].
 func ChevronDownIcon(c *gfx.Canvas, r geom.Rect, col gfx.Color) {
 	var p gfx.Path
 	p.MoveTo(r.X+r.W*0.25, r.Y+r.H*0.38)

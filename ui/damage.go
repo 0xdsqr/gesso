@@ -29,20 +29,27 @@ type damage struct {
 	rects     []geom.Rect
 }
 
+// Version tells partial repaint what a [Draw] node depends on: the node is
+// repainted only when v, its frame or its style changes. Build v with [Mix]
+// and its helpers from everything the drawing reads.
 func (n *Node) Version(v uint64) *Node {
 	e := n.extra()
 	e.version, e.versioned = v, true
 	return n
 }
 
+// Mix folds v into the hash h, for building a [Node.Version].
 func Mix(h uint64, v uint64) uint64 { return (h ^ v) * fnvPrime }
 
+// MixFloat folds v into the hash h.
 func MixFloat(h uint64, v float32) uint64 { return Mix(h, uint64(math.Float32bits(v))) }
 
+// MixColor folds c into the hash h.
 func MixColor(h uint64, c gfx.Color) uint64 {
 	return Mix(h, uint64(c.R)|uint64(c.G)<<8|uint64(c.B)<<16|uint64(c.A)<<24)
 }
 
+// MixString folds s into the hash h.
 func MixString(h uint64, s string) uint64 {
 	for i := 0; i < len(s); i++ {
 		h = (h ^ uint64(s[i])) * fnvPrime
@@ -59,6 +66,8 @@ func mixRect(h uint64, r geom.Rect) uint64 {
 
 func uintptrOf[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
 
+// SetBackground sets the colour behind the tree, instead of the theme's
+// window colour.
 func (r *Root) SetBackground(c gfx.Color) { r.bg, r.hasBg = c, true }
 
 func (r *Root) background() gfx.Color {
@@ -68,6 +77,9 @@ func (r *Root) background() gfx.Color {
 	return r.Theme().Color.Window
 }
 
+// RepaintAll makes the next frame repaint the whole window, for changes
+// partial repaint cannot see, such as an image whose pixels changed in
+// place.
 func (r *Root) RepaintAll() { r.dmg.full = true }
 
 func (n *Node) visual() geom.Rect {

@@ -1,3 +1,9 @@
+// Package svg parses the subset of SVG used for icons and draws it onto a
+// [gfx.Canvas].
+//
+// It understands paths, rectangles, circles, ellipses, lines, polylines and
+// polygons with solid fills and strokes, opacity, and transforms. Gradients,
+// clip paths, masks, text and CSS stylesheets are ignored.
 package svg
 
 import (
@@ -15,6 +21,9 @@ import (
 
 const maxRasters = 6
 
+// Icon is a parsed SVG drawing. It keeps a few rasterized copies for the
+// sizes and colours it was last drawn at. An Icon is not safe for concurrent
+// use.
 type Icon struct {
 	vb      geom.Rect
 	shapes  []shape
@@ -90,6 +99,8 @@ func (m matrix) scale() float32 {
 	return float32(math.Sqrt(math.Abs(float64(m[0]*m[3] - m[1]*m[2]))))
 }
 
+// MustParse is [Parse] for SVG source known to be valid, such as an embedded
+// icon. It panics on error.
 func MustParse(s string) *Icon {
 	ic, err := Parse([]byte(s))
 	if err != nil {
@@ -98,6 +109,8 @@ func MustParse(s string) *Icon {
 	return ic
 }
 
+// Parse reads an SVG document. It needs a viewBox, or a width and height, on
+// the root element.
 func Parse(data []byte) (*Icon, error) {
 	d := xml.NewDecoder(bytes.NewReader(data))
 	ic := &Icon{mono: true}
@@ -416,6 +429,10 @@ func polySegs(s string, closed bool) []seg {
 	return out
 }
 
+// Draw scales the icon to fit r, keeping its aspect ratio and centring it.
+// Shapes painted with currentColor take col, so an icon drawn entirely in
+// currentColor matches the text around it. Shapes with explicit colours,
+// including the default black fill, keep them.
 func (ic *Icon) Draw(c *gfx.Canvas, r geom.Rect, col gfx.Color) {
 	if r.Empty() || len(ic.shapes) == 0 {
 		return

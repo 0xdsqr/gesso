@@ -9,6 +9,9 @@ import (
 
 const ellipsis = "…"
 
+// Paint draws the node and its children, skipping any outside the canvas's
+// clip. [Root.Draw] calls it; call it directly only to render a tree laid
+// out with [Node.Layout] yourself.
 func (n *Node) Paint(c *gfx.Canvas) {
 	vis := n.frame
 	if n.ext != nil && n.ext.shadow.A > 0 {

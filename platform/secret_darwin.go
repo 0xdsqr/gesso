@@ -14,6 +14,11 @@ const securityTool = "/usr/bin/security"
 
 const errItemNotFound = 44
 
+// SecretSet stores secret in the login keychain under service and account,
+// replacing any secret already there, and checks that it reads back. The
+// secret is passed to the keychain on standard input, never on a command
+// line. service and account must not be empty or contain quotes,
+// backslashes or line breaks.
 func SecretSet(service, account string, secret []byte) error {
 	if err := checkSecretName(service, account); err != nil {
 		return err
@@ -40,6 +45,8 @@ func SecretSet(service, account string, secret []byte) error {
 	return nil
 }
 
+// SecretGet returns the secret stored by [SecretSet] under service and
+// account, or [ErrSecretNotFound].
 func SecretGet(service, account string) ([]byte, error) {
 	if err := checkSecretName(service, account); err != nil {
 		return nil, err
@@ -57,6 +64,8 @@ func SecretGet(service, account string) ([]byte, error) {
 	return b, nil
 }
 
+// SecretDelete removes the secret stored under service and account. Deleting
+// a secret that does not exist is not an error.
 func SecretDelete(service, account string) error {
 	if err := checkSecretName(service, account); err != nil {
 		return err

@@ -9,6 +9,9 @@ import (
 	"github.com/0xdsqr/gesso/geom"
 )
 
+// Path is a shape made of subpaths of lines and curves, filled or stroked
+// onto a [Canvas]. Coordinates are logical points. The zero value is an empty
+// path ready to use.
 type Path struct {
 	subs []subpath
 }
@@ -24,20 +27,29 @@ type pathPt struct {
 	p      geom.Point
 }
 
+// MoveTo starts a new subpath at (x, y).
 func (p *Path) MoveTo(x, y float32) {
 	p.subs = append(p.subs, subpath{pts: []pathPt{{p: geom.Point{X: x, Y: y}}}})
 }
 
+// LineTo adds a straight line to (x, y).
 func (p *Path) LineTo(x, y float32) { p.add(pathPt{p: geom.Point{X: x, Y: y}}) }
 
+// QuadTo adds a quadratic Bézier curve to (x, y) with control point (cx, cy).
 func (p *Path) QuadTo(cx, cy, x, y float32) {
 	p.add(pathPt{op: 1, c1: geom.Point{X: cx, Y: cy}, p: geom.Point{X: x, Y: y}})
 }
 
+// CubeTo adds a cubic Bézier curve to (x, y) with control points (c1x, c1y)
+// and (c2x, c2y).
 func (p *Path) CubeTo(c1x, c1y, c2x, c2y, x, y float32) {
 	p.add(pathPt{op: 2, c1: geom.Point{X: c1x, Y: c1y}, c2: geom.Point{X: c2x, Y: c2y}, p: geom.Point{X: x, Y: y}})
 }
 
+// Arc adds a circular arc around (cx, cy) with radius r, from angle a0 to a1
+// in radians, measured clockwise from the positive x axis. It draws a line
+// from the current point to the start of the arc, or starts the path there
+// when it is empty.
 func (p *Path) Arc(cx, cy, r, a0, a1 float32) {
 	steps := max(int(math.Ceil(math.Abs(float64(a1-a0))/(math.Pi/16))), 1)
 	for i := 0; i <= steps; i++ {
@@ -51,12 +63,14 @@ func (p *Path) Arc(cx, cy, r, a0, a1 float32) {
 	}
 }
 
+// Circle adds a closed circle around (cx, cy) with radius r.
 func (p *Path) Circle(cx, cy, r float32) {
 	p.MoveTo(cx+r, cy)
 	p.Arc(cx, cy, r, 0, 2*math.Pi)
 	p.Close()
 }
 
+// Ellipse adds a closed ellipse around (cx, cy) with radii rx and ry.
 func (p *Path) Ellipse(cx, cy, rx, ry float32) {
 	const n = 48
 	for i := 0; i <= n; i++ {
@@ -71,6 +85,7 @@ func (p *Path) Ellipse(cx, cy, rx, ry float32) {
 	p.Close()
 }
 
+// Close closes the current subpath with a line back to its start.
 func (p *Path) Close() {
 	if n := len(p.subs); n > 0 {
 		p.subs[n-1].closed = true
@@ -156,6 +171,7 @@ func dist(a, b geom.Point) float32 {
 	return float32(math.Sqrt(float64(dx*dx + dy*dy)))
 }
 
+// FillPath fills p with col.
 func (c *Canvas) FillPath(p *Path, col Color) {
 	if col.A == 0 {
 		return
@@ -163,6 +179,8 @@ func (c *Canvas) FillPath(p *Path, col Color) {
 	c.rasterize(c.flatten(p), 0, col, nil)
 }
 
+// FillPathLinear fills p with a linear gradient running from c0 at a to c1 at
+// b, extending the end colours beyond them.
 func (c *Canvas) FillPathLinear(p *Path, a, b geom.Point, c0, c1 Color) {
 	ax, ay := a.X*c.Scale, a.Y*c.Scale
 	dx, dy := (b.X-a.X)*c.Scale, (b.Y-a.Y)*c.Scale
@@ -176,11 +194,13 @@ func (c *Canvas) FillPathLinear(p *Path, a, b geom.Point, c0, c1 Color) {
 	})
 }
 
+// Lerp mixes a and b channel by channel: t=0 gives a and t=1 gives b.
 func Lerp(a, b Color, t float32) Color {
 	l := func(x, y uint8) uint8 { return uint8(float32(x) + (float32(y)-float32(x))*t + 0.5) }
 	return Color{R: l(a.R, b.R), G: l(a.G, b.G), B: l(a.B, b.B), A: l(a.A, b.A)}
 }
 
+// StrokePath draws the outline of p with lines width points wide.
 func (c *Canvas) StrokePath(p *Path, width float32, col Color) {
 	if col.A == 0 || width <= 0 {
 		return

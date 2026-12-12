@@ -1,3 +1,13 @@
+// Package widget provides ready-made controls drawn from the theme: buttons,
+// checkboxes, switches, sliders, segmented controls, tabs, progress bars,
+// selects, menus, dialogs and text inputs.
+//
+// Widgets are plain structs describing what to show. Fill one in each frame
+// and call its Node method with the view's [ui.Ctx] and a key unique to that
+// control; changes come back through callbacks, and the application keeps the
+// state:
+//
+//	widget.Switch{Label: "Wi-Fi", On: wifi}.Node(cx, "wifi", func(on bool) { wifi = on })
 package widget
 
 import (

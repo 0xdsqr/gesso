@@ -15,6 +15,9 @@ import (
 
 const maxScaled = 4
 
+// Image is a decoded picture ready to draw. It keeps a few scaled copies for
+// the sizes it was last drawn at, so redrawing at the same size is a copy.
+// An Image is not safe for concurrent use.
 type Image struct {
 	pix    []byte
 	w, h   int
@@ -30,6 +33,7 @@ type scaledImage struct {
 	opaque bool
 }
 
+// NewImage converts src for drawing.
 func NewImage(src image.Image) *Image {
 	b := src.Bounds()
 	rgba, ok := src.(*image.RGBA)
@@ -40,6 +44,7 @@ func NewImage(src image.Image) *Image {
 	return &Image{pix: rgba.Pix, w: b.Dx(), h: b.Dy(), opaque: opaque(rgba.Pix)}
 }
 
+// DecodeImage decodes a PNG or JPEG from r.
 func DecodeImage(r io.Reader) (*Image, error) {
 	src, _, err := image.Decode(r)
 	if err != nil {
@@ -48,6 +53,7 @@ func DecodeImage(r io.Reader) (*Image, error) {
 	return NewImage(src), nil
 }
 
+// LoadImage decodes the PNG or JPEG file at path.
 func LoadImage(path string) (*Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -57,6 +63,7 @@ func LoadImage(path string) (*Image, error) {
 	return DecodeImage(f)
 }
 
+// Size returns the image's size in pixels.
 func (img *Image) Size() (w, h int) { return img.w, img.h }
 
 func (img *Image) at(w, h int, radius float32, cover bool) *scaledImage {
@@ -93,10 +100,14 @@ func (img *Image) at(w, h int, radius float32, cover bool) *scaledImage {
 	return &img.scaled[0]
 }
 
+// DrawImage scales img to fill r exactly, with corners rounded to radius.
+// A nil img draws nothing.
 func (c *Canvas) DrawImage(img *Image, r geom.Rect, radius float32) {
 	c.drawImage(img, r, radius, false)
 }
 
+// DrawImageCover scales img to cover r while keeping its aspect ratio,
+// cropping the overflow evenly from both sides.
 func (c *Canvas) DrawImageCover(img *Image, r geom.Rect, radius float32) {
 	c.drawImage(img, r, radius, true)
 }

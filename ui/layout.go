@@ -2,6 +2,9 @@ package ui
 
 import "github.com/0xdsqr/gesso/geom"
 
+// Layout places the node and its descendants in a size.W by size.H area at
+// the origin. [Root.Draw] calls it; call it directly only to lay out a tree
+// without a root, such as in a test.
 func (n *Node) Layout(size geom.Size) {
 	n.forget()
 	n.place(geom.Rect{W: size.W, H: size.H}, nil)

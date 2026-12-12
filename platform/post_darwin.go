@@ -14,6 +14,8 @@ var posted struct {
 	target  atomic.Uintptr
 }
 
+// Post schedules fn to run on the main goroutine. It may be called from any
+// goroutine, including before [Run], and functions run in the order posted.
 func Post(fn func()) {
 	posted.mu.Lock()
 	posted.fns = append(posted.fns, fn)
@@ -51,6 +53,8 @@ func drainPosted() {
 	}
 }
 
+// OpenURL opens url in the user's default app for it, such as the browser for
+// a web address, and reports whether it could.
 func OpenURL(url string) bool {
 	u := class("NSURL").Send(sel("URLWithString:"), nsString(url))
 	if u == 0 {

@@ -8,12 +8,23 @@ import (
 	"github.com/0xdsqr/gesso/geom"
 )
 
+// Canvas is a premultiplied RGBA pixel buffer that draws in logical points.
+// A Canvas is not safe for concurrent use.
 type Canvas struct {
-	Pix    []byte
-	Width  int
+	// Pix holds the premultiplied pixels, row by row.
+	Pix []byte
+	// Width is the width in device pixels.
+	Width int
+	// Height is the height in device pixels.
 	Height int
+	// Stride is the number of bytes between the starts of adjacent rows.
 	Stride int
-	Scale  float32
+	// Scale is the number of device pixels per logical point: 2 on Retina.
+	Scale float32
+	// Damage is the area, in points, that the last frame changed. The window
+	// sets it to the whole canvas before drawing; a drawer that repaints only
+	// part of the canvas narrows it, and an empty Damage means the frame changed
+	// nothing and need not be presented.
 	Damage geom.Rect
 
 	clip    pxRect
@@ -23,12 +34,17 @@ type Canvas struct {
 
 type pxRect struct{ x0, y0, x1, y1 int }
 
+// NewCanvas returns a canvas of w by h device pixels at the given scale.
 func NewCanvas(w, h int, scale float32) *Canvas {
 	c := &Canvas{}
 	c.Resize(w, h, scale)
 	return c
 }
 
+// Resize changes the canvas to w by h device pixels, reusing the buffer when
+// it is large enough, and resets the clip. The pixels are kept when the size
+// is unchanged, which partial repaint relies on; otherwise their contents are
+// undefined.
 func (c *Canvas) Resize(w, h int, scale float32) {
 	w, h = max(w, 1), max(h, 1)
 	n := w * h * 4
@@ -41,14 +57,19 @@ func (c *Canvas) Resize(w, h int, scale float32) {
 	c.clips = c.clips[:0]
 }
 
+// Size returns the canvas size in logical points.
 func (c *Canvas) Size() geom.Size {
 	return geom.Size{W: float32(c.Width) / c.Scale, H: float32(c.Height) / c.Scale}
 }
 
+// Image returns an [image.RGBA] that shares the canvas's pixels, for encoding
+// or inspecting a frame. Its pixels are premultiplied, as image.RGBA expects.
 func (c *Canvas) Image() *image.RGBA {
 	return &image.RGBA{Pix: c.Pix, Stride: c.Stride, Rect: image.Rect(0, 0, c.Width, c.Height)}
 }
 
+// PushClip limits drawing to r intersected with the current clip, rounded out
+// to whole pixels, until the matching [Canvas.PopClip].
 func (c *Canvas) PushClip(r geom.Rect) {
 	c.clips = append(c.clips, c.clip)
 	p := c.toPx(r)
@@ -60,6 +81,7 @@ func (c *Canvas) PushClip(r geom.Rect) {
 	}
 }
 
+// ClipRect returns the current clip in logical points.
 func (c *Canvas) ClipRect() geom.Rect {
 	return geom.Rect{
 		X: float32(c.clip.x0) / c.Scale, Y: float32(c.clip.y0) / c.Scale,
@@ -67,11 +89,14 @@ func (c *Canvas) ClipRect() geom.Rect {
 	}
 }
 
+// PopClip restores the clip that was current before the last
+// [Canvas.PushClip].
 func (c *Canvas) PopClip() {
 	n := len(c.clips) - 1
 	c.clip, c.clips = c.clips[n], c.clips[:n]
 }
 
+// Clear fills the whole canvas with col, ignoring the clip.
 func (c *Canvas) Clear(col Color) {
 	p := premul(col, 255)
 	if len(c.Pix) == 0 {
@@ -86,10 +111,12 @@ func (c *Canvas) Clear(col Color) {
 	}
 }
 
+// FillRect fills r with col, anti-aliasing edges that fall between pixels.
 func (c *Canvas) FillRect(r geom.Rect, col Color) {
 	c.FillRoundRect(r, 0, col)
 }
 
+// FillRoundRect fills r with corners rounded to radius.
 func (c *Canvas) FillRoundRect(r geom.Rect, radius float32, col Color) {
 	if col.A == 0 || r.Empty() {
 		return
@@ -97,6 +124,8 @@ func (c *Canvas) FillRoundRect(r geom.Rect, radius float32, col Color) {
 	c.roundRect(c.toPx(r), radius*c.Scale, -1, col)
 }
 
+// StrokeRoundRect draws a line width points wide just inside the edge of r,
+// with corners rounded to radius.
 func (c *Canvas) StrokeRoundRect(r geom.Rect, radius, width float32, col Color) {
 	if col.A == 0 || r.Empty() || width <= 0 {
 		return
@@ -104,6 +133,9 @@ func (c *Canvas) StrokeRoundRect(r geom.Rect, radius, width float32, col Color) 
 	c.roundRect(c.toPx(r), radius*c.Scale, width*c.Scale, col)
 }
 
+// BlendMask paints col through an 8-bit coverage mask of mw by mh pixels,
+// whose rows are mstride bytes apart, with its top-left corner at device
+// pixel (x, y). Text glyphs are drawn this way.
 func (c *Canvas) BlendMask(mask []byte, mw, mh, mstride, x, y int, col Color) {
 	x0, y0 := max(x, c.clip.x0), max(y, c.clip.y0)
 	x1, y1 := min(x+mw, c.clip.x1), min(y+mh, c.clip.y1)
@@ -142,6 +174,8 @@ func (c *Canvas) BlendMask(mask []byte, mw, mh, mstride, x, y int, col Color) {
 	}
 }
 
+// BlendImage composites src over the canvas with its top-left corner at
+// device pixel (x, y), using source-over blending.
 func (c *Canvas) BlendImage(src *Canvas, x, y int) {
 	x0, y0 := max(x, c.clip.x0), max(y, c.clip.y0)
 	x1, y1 := min(x+src.Width, c.clip.x1), min(y+src.Height, c.clip.y1)
@@ -345,10 +379,14 @@ func abs(v float32) float32 {
 	return v
 }
 
+// FillShadow draws a soft shadow of the rounded rectangle r whose edges fade
+// out over blur points, centred on the edges of r.
 func (c *Canvas) FillShadow(r geom.Rect, radius, blur float32, col Color) {
 	c.FillShadowAround(r, radius, blur, col, geom.Rect{})
 }
 
+// FillShadowAround is [Canvas.FillShadow] that leaves hole untouched, so a
+// shadow under an opaque panel does not paint pixels the panel covers.
 func (c *Canvas) FillShadowAround(r geom.Rect, radius, blur float32, col Color, hole geom.Rect) {
 	if col.A == 0 || r.Empty() {
 		return

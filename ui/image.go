@@ -6,14 +6,22 @@ import (
 	"github.com/0xdsqr/gesso/svg"
 )
 
+// Fit is how an image fills its node.
 type Fit uint8
 
 const (
+	// Contain scales the image to fit inside the node, keeping its aspect ratio.
 	Contain Fit = iota
+	// Cover scales the image to cover the node, keeping its aspect ratio and
+	// cropping the overflow.
 	Cover
+	// Fill stretches the image to the node's size.
 	Fill
 )
 
+// Image returns a node that draws img, sized to the image in points unless
+// given another size. A nil img draws nothing. Rounded corners come from
+// [Node.Radius].
 func Image(img *gfx.Image, fit Fit) *Node {
 	n := newNode()
 	if img == nil {
@@ -44,6 +52,8 @@ func contain(box geom.Rect, w, h float32) geom.Rect {
 	return geom.Rect{X: box.X + (box.W-dw)/2, Y: box.Y + (box.H-dh)/2, W: dw, H: dh}
 }
 
+// Icon returns a size by size node that draws ic, with col for its
+// currentColor shapes.
 func Icon(ic *svg.Icon, size float32, col gfx.Color) *Node {
 	n := newNode()
 	n.width, n.height = size, size

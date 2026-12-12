@@ -5,6 +5,9 @@ import (
 	"io"
 )
 
+// WriteProbe writes the launch marks to w as one line of JSON, with their
+// times in milliseconds and any extra fields, for the launch benchmark to
+// read.
 func WriteProbe(w io.Writer, extra map[string]any) error {
 	_, kernel := Start()
 	marks := map[string]float64{}

@@ -5,6 +5,10 @@ type stateEntry struct {
 	gen uint32
 }
 
+// State returns a pointer to a T remembered by key across frames, starting
+// at the zero value. A key asked for with a different type gets a fresh
+// value. State not asked for during a frame is forgotten, so ask for it
+// every frame it should survive.
 func State[T any](cx *Ctx, key string) *T {
 	r := cx.r
 	if r.states == nil {

@@ -7,24 +7,40 @@ import (
 	"github.com/0xdsqr/gesso/ui"
 )
 
+// Kind is a button's emphasis.
 type Kind uint8
 
 const (
+	// Secondary is a bordered button for ordinary actions.
 	Secondary Kind = iota
+	// Primary is an accent-coloured button for the main action.
 	Primary
+	// Ghost is a borderless button that shows a background only when hovered.
 	Ghost
+	// Danger is a red button for destructive actions.
 	Danger
 )
 
+// Button is a push button with a label and optional icons.
 type Button struct {
-	Label    string
-	Kind     Kind
-	Icon     func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
+	// Label is the button's text.
+	Label string
+	// Kind is the button's emphasis.
+	Kind Kind
+	// Icon, if set, draws a 14-point icon before the label in col. Use a
+	// top-level function such as [CheckIcon], not a closure: the function's
+	// identity tells partial repaint when the icon changes.
+	Icon func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
+	// Trailing, if set, draws a 14-point icon after the label, like Icon.
 	Trailing func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
-	Small    bool
+	// Small makes the button compact.
+	Small bool
+	// Disabled greys the button out and ignores clicks.
 	Disabled bool
 }
 
+// Node returns the button, calling onClick when it is clicked or activated
+// from the keyboard.
 func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
 	t := cx.Theme()
 	c := t.Color

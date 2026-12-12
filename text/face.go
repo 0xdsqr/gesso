@@ -20,6 +20,9 @@ const maxCachedGlyphs = 2048
 
 const maxCachedWidths = 4096
 
+// Face is a font at one size and weight. Get one from [Font.Face] or
+// [Font.Bold]; faces are cached, so asking again for the same size returns
+// the same Face.
 type Face struct {
 	font    *Font
 	size    float32
@@ -48,6 +51,10 @@ type advances struct {
 
 const unknownAdvance = math.MinInt32
 
+// Metrics are a face's vertical measurements in points. Ascent is the
+// distance from the baseline up to the top of tall glyphs, Descent the
+// distance down to the bottom of descenders, and LineHeight the recommended
+// distance between baselines.
 type Metrics struct {
 	Ascent, Descent, LineHeight float32
 }
@@ -75,8 +82,10 @@ func newFace(f *Font, size float32, bold bool) *Face {
 	return fc
 }
 
+// Size returns the face's size in points.
 func (fc *Face) Size() float32 { return fc.size }
 
+// Metrics returns the face's vertical measurements.
 func (fc *Face) Metrics() Metrics { return fc.metrics }
 
 func (fc *Face) loadMetrics() Metrics {
@@ -87,6 +96,7 @@ func (fc *Face) loadMetrics() Metrics {
 	return Metrics{Ascent: fromFixed(m.Ascent), Descent: fromFixed(m.Descent), LineHeight: fromFixed(m.Height)}
 }
 
+// Measure returns the advance width of s in points, including kerning.
 func (fc *Face) Measure(s string) float32 {
 	if w, ok := fc.widths[s]; ok {
 		return w
@@ -99,6 +109,9 @@ func (fc *Face) Measure(s string) float32 {
 	return w
 }
 
+// Carets appends to dst[:0] the x offset, in points, of the caret before each
+// rune of s, followed by the offset after the last rune, so the result has one
+// more entry than s has runes. Runes joined into one emoji share an offset.
 func (fc *Face) Carets(s string, dst []float32) []float32 {
 	dst = dst[:0]
 	end := fc.walk(s, toFixed(fc.size), func(_ int, _ *Face, _ sfnt.GlyphIndex, x float32) bool {
@@ -108,6 +121,8 @@ func (fc *Face) Carets(s string, dst []float32) []float32 {
 	return append(dst, end)
 }
 
+// Draw draws s on one line with its baseline starting at origin. Emoji keep
+// their own colours; everything else is drawn in col.
 func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) {
 	ppem := toFixed(fc.size * c.Scale)
 	x0, y := origin.X*c.Scale, int(math.Round(float64(origin.Y*c.Scale)))
