@@ -20,6 +20,7 @@ type Root struct {
 	theme  *theme.Theme
 	tree   *Node
 	size   geom.Size
+	scale  float32
 
 	pointer    geom.Point
 	hasPointer bool
@@ -99,7 +100,7 @@ func NewRoot(view func(*Ctx) *Node) *Root {
 // since the last frame, and sets c.Damage to their union. Call it from the
 // window's Draw callback.
 func (r *Root) Draw(c *gfx.Canvas) {
-	r.size = c.Size()
+	r.size, r.scale = c.Size(), c.Scale
 	r.animGen++
 	r.animating = false
 	r.glide()

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
 )
@@ -59,6 +60,9 @@ func (*Window) SetCursor(input.Cursor) {}
 
 // StartDrag returns false.
 func (*Window) StartDrag() bool { return false }
+
+// DragOut returns false.
+func (*Window) DragOut([]string, string, *gfx.Canvas, geom.Rect) bool { return false }
 
 // TitleBarDoubleClick does nothing.
 func (*Window) TitleBarDoubleClick() {}

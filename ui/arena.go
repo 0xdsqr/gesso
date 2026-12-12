@@ -108,12 +108,23 @@ func newKids(n int) []*Node {
 	return make([]*Node, n)
 }
 
+// kids copies c into the arena, leaving out nil children.
 func kids(c []*Node) []*Node {
-	if len(c) == 0 {
+	n := 0
+	for _, k := range c {
+		if k != nil {
+			n++
+		}
+	}
+	if n == 0 {
 		return nil
 	}
-	s := newKids(len(c))
-	copy(s, c)
+	s := newKids(n)[:0]
+	for _, k := range c {
+		if k != nil {
+			s = append(s, k)
+		}
+	}
 	return s
 }
 

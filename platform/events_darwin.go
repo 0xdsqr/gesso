@@ -45,8 +45,9 @@ func (w *Window) dispatch(native objc.ID, ev input.Event) bool {
 	if w.opts.Event == nil || ev.Kind == 0 {
 		return false
 	}
+	prev := w.event
 	w.event = native
-	defer func() { w.event = 0 }()
+	defer func() { w.event = prev }()
 	return w.opts.Event(ev)
 }
 
@@ -79,6 +80,7 @@ func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
 	p = objc.Send[nsPoint](view, sel("convertPoint:fromView:"), p, objc.ID(0))
 	b := objc.Send[nsRect](view, sel("bounds"))
 	e := input.Event{Kind: kind, Pos: geom.Point{X: float32(p.X), Y: float32(b.Size.H - p.Y)}}
+	e.Own = info.Send(sel("draggingSource")) == view
 	if kind == input.DragLeave {
 		return e
 	}

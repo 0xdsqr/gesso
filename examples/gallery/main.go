@@ -81,6 +81,7 @@ type state struct {
 	hue        int
 	board      [2][]string
 	dropped    string
+	noteFile   string
 }
 
 func (s *state) dark() bool {
@@ -351,7 +352,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 			Pad(geom.All(t.Space.M)).Radius(t.Radius.M).Bg(bg).Border(1, border)
 		for _, card := range s.board[ci] {
 			col.Add(ui.Row(ui.Label(card, t.Type.Body, c.Text)).Key("card:"+card).H(36).Pad(geom.Sym(0, t.Space.M)).
-				Align(ui.Center).Radius(t.Radius.S).Bg(c.Surface).Border(1, c.Border).Draggable(card))
+				Align(ui.Center).Radius(t.Radius.S).Bg(c.Surface).Border(1, c.Border).Draggable(card).DragOutText(card))
 		}
 		to := ci
 		col.OnDrop(func(d ui.Drop) bool { _, ok := d.Data.(string); return ok || len(d.Paths) > 0 }, func(d ui.Drop) {
@@ -369,9 +370,15 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	}
 	dropped := s.dropped
 	if dropped == "" {
-		dropped = "Drag cards between columns, or drop files from Finder"
+		dropped = "Drag cards between columns or into other apps, or drop files from Finder"
 	}
-	dnd := section("DRAG AND DROP", columns, ui.Label(dropped, t.Type.Small, c.TextSubtle))
+	var file *ui.Node
+	if s.noteFile != "" {
+		file = ui.Row(ui.Label(filepath.Base(s.noteFile), t.Type.Body, c.Text)).Key("note-file").H(36).Pad(geom.Sym(0, t.Space.M)).
+			Align(ui.Center).Radius(t.Radius.S).Bg(c.Surface).Border(1, c.Border).DragOutFiles(s.noteFile).
+			Tooltip("Drag this file to the Finder or the Desktop")
+	}
+	dnd := section("DRAG AND DROP", columns, row(ui.Label(dropped, t.Type.Small, c.TextSubtle).Grow(1), file).Align(ui.Center))
 
 	list := ui.List(len(s.items), t.Size.Row, func(i int) *ui.Node {
 		k := "item:" + strconv.Itoa(i)
@@ -414,6 +421,12 @@ func main() {
 	s := &state{
 		notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6), zoom: 1,
 		board: [2][]string{{"Draft the release notes", "Review the layout pass", "Sketch the canvas"}, {"Ship text selection"}},
+	}
+	if *out == "" && !*probe {
+		note := filepath.Join(os.TempDir(), "gesso-note.txt")
+		if os.WriteFile(note, []byte("Dragged out of the gesso gallery.\n"), 0o644) == nil {
+			s.noteFile = note
+		}
 	}
 	for i := range 10000 {
 		s.items = append(s.items, "Item "+strconv.Itoa(i+1))

@@ -88,7 +88,9 @@ type Node struct {
 	hasH   bool
 }
 
-// Col returns a container that stacks children top to bottom.
+// Col returns a container that stacks children top to bottom. Nil children
+// are left out, here and in [Row], [Stack] and [Node.Add], so optional parts
+// can be written in place.
 func Col(children ...*Node) *Node { return container(Vertical, children) }
 
 // Row returns a container that places children left to right.
@@ -209,6 +211,10 @@ type nodeExt struct {
 	onGesture  func(ev input.Event) bool
 	dragData   any
 	draggable  bool
+	outPaths   []string
+	outText    string
+	dragOut    bool
+	outEnd     func(dropped bool)
 	acceptDrop func(d Drop) bool
 	onDrop     func(d Drop)
 	version    uint64
@@ -312,7 +318,11 @@ func (n *Node) Add(children ...*Node) *Node {
 		copy(s, n.children)
 		n.children = s[:len(n.children)]
 	}
-	n.children = append(n.children, children...)
+	for _, c := range children {
+		if c != nil {
+			n.children = append(n.children, c)
+		}
+	}
 	return n
 }
 

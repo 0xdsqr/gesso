@@ -32,19 +32,21 @@ const (
 	Swipe
 	// SmartMagnify is a two-finger double tap asking to zoom in or out.
 	SmartMagnify
-	// DragEnter is a drag from another app entering the window. Paths or
-	// Text holds what is being dragged.
+	// DragEnter is a drag from another app, or one the window handed to the
+	// system, entering the window. Paths or Text holds what is being dragged.
 	DragEnter
-	// DragMove is a drag from another app moving over the window.
+	// DragMove is a drag moving over the window.
 	DragMove
-	// DragLeave is a drag from another app leaving the window or being
-	// cancelled.
+	// DragLeave is a drag leaving the window or being cancelled.
 	DragLeave
-	// DragDrop is a drag from another app being dropped on the window.
+	// DragDrop is a drag being dropped on the window.
 	DragDrop
 	// Compose carries input method text that is still being composed.
 	// Text is the marked text; an empty Text ends composition.
 	Compose
+	// DragEnd is a drag the window handed to the system finishing, whether
+	// it was dropped in another app, back on the window, or cancelled.
+	DragEnd
 )
 
 // Phase is the stage of a continuous gesture or trackpad scroll.
@@ -145,6 +147,12 @@ type Event struct {
 	Text string
 	// Paths are the file paths being dragged for drag events.
 	Paths []string
+	// Own reports, for drag events, that the drag is one this window handed
+	// to the system.
+	Own bool
+	// Dropped reports, for DragEnd, that something took the drop; it is
+	// false when the drag was cancelled or refused.
+	Dropped bool
 }
 
 // Cursor is the pointer shape a window shows.

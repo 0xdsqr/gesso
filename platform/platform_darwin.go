@@ -382,7 +382,7 @@ func registerClasses() error {
 	if err != nil {
 		return fmt.Errorf("platform: register app delegate: %w", err)
 	}
-	_, err = objc.RegisterClass("STView", objc.GetClass("NSView"), []*objc.Protocol{objc.GetProtocol("NSTextInputClient")}, nil, append([]objc.MethodDef{
+	_, err = objc.RegisterClass("STView", objc.GetClass("NSView"), []*objc.Protocol{objc.GetProtocol("NSTextInputClient"), objc.GetProtocol("NSDraggingSource")}, nil, append([]objc.MethodDef{
 		{Cmd: sel("wantsUpdateLayer"), Fn: func(objc.ID, objc.SEL) bool { return true }},
 		{Cmd: sel("isOpaque"), Fn: func(objc.ID, objc.SEL) bool { return true }},
 		{Cmd: sel("acceptsFirstResponder"), Fn: func(objc.ID, objc.SEL) bool { return true }},
@@ -454,7 +454,7 @@ func registerClasses() error {
 		{Cmd: sel("cursorUpdate:"), Fn: onView(func(w *Window, _ objc.ID) {
 			nsCursor(w.cursor).Send(sel("set"))
 		})},
-	}, imeMethods()...))
+	}, append(imeMethods(), dragSourceMethods()...)...))
 	if err != nil {
 		return fmt.Errorf("platform: register view: %w", err)
 	}
