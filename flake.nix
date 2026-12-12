@@ -81,8 +81,19 @@
                 };
                 launchbench = {
                   type = "app";
-                  program = "${pkgs.writeShellScript "launchbench" ''exec ${bin}/launchbench -bin "''${LAUNCH_BIN:-${bin}/hello}" "$@"''}";
-                  meta.description = "Measure launch to first frame of an example (LAUNCH_BIN picks another)";
+                  program = "${pkgs.writeShellScript "launchbench" ''
+                    if [ -n "''${LAUNCH_BIN:-}" ]; then set -- -bin "$LAUNCH_BIN" "$@"; fi
+                    exec ${bin}/launchbench "$@"
+                  ''}";
+                  meta.description = "Measure wall time, CPU time, memory and size to first frame of hello, rows and gallery (LAUNCH_BIN picks one)";
+                };
+                idlebench = {
+                  type = "app";
+                  program = "${pkgs.writeShellScript "idlebench" ''
+                    if [ -n "''${LAUNCH_BIN:-}" ]; then set -- -bin "$LAUNCH_BIN" "$@"; fi
+                    exec ${bin}/launchbench -idle "''${IDLE:-10s}" "$@"
+                  ''}";
+                  meta.description = "Measure the CPU an untouched window of hello, rows and gallery uses (IDLE sets how long, LAUNCH_BIN picks one)";
                 };
               }
             )

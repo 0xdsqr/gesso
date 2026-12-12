@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
@@ -61,7 +63,7 @@ func (l *list) row(cx *Ctx, i int) *Node {
 		bg = selected
 	}
 	return Row(
-		Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(18).H(18),
+		Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(r, r.W/2, accent) }).W(18).H(18).Version(1),
 		Col(Label(l.titles[i], l.title, fg), Label(l.metas[i], l.meta, muted)).Gap(4).Grow(1),
 		Label("4m", l.meta, muted),
 	).Key(key).Gap(12).Align(Center).Pad(geom.Insets{Left: 12, Right: 8}).Radius(8).Bg(bg).OnClick(func() {})
@@ -75,14 +77,41 @@ func (l *list) virtual(cx *Ctx) *Node {
 	).Pad(geom.Insets{Top: 8, Right: 8, Bottom: 8})
 }
 
+// frameStats averages how much of the canvas each frame repainted, from
+// the canvas's Damage: the bounding box of the regions the frame painted.
+type frameStats struct {
+	px     float64
+	frames int
+}
+
+func (s *frameStats) add(c *gfx.Canvas) {
+	d := c.Damage
+	s.px += float64(d.W * d.H * c.Scale * c.Scale)
+	s.frames++
+}
+
+// report adds damage-px/op (device pixels repainted per frame) and damage-%
+// (their share of the canvas) to the benchmark's output.
+func (s *frameStats) report(b *testing.B, c *gfx.Canvas) {
+	px := 0.0
+	if s.frames > 0 {
+		px = s.px / float64(s.frames)
+	}
+	b.ReportMetric(px, "damage-px/op")
+	b.ReportMetric(px/float64(c.Width*c.Height)*100, "damage-%")
+}
+
 func benchVirtualFrame(b *testing.B, n int) {
 	c := gfx.NewCanvas(2400, 1600, 2)
 	r := NewRoot(newList(n).virtual)
 	r.Draw(c)
+	var st frameStats
 	for b.Loop() {
 		r.RepaintAll()
 		r.Draw(c)
+		st.add(c)
 	}
+	st.report(b, c)
 }
 
 func BenchmarkVirtualFrame1000(b *testing.B) { benchVirtualFrame(b, 1000) }
@@ -94,13 +123,16 @@ func BenchmarkVirtualScroll100000(b *testing.B) {
 	r := NewRoot(newList(100000).virtual)
 	r.Draw(c)
 	ev := input.Event{Kind: input.Scroll, Pos: geom.Point{X: 400, Y: 400}, Delta: geom.Point{Y: -40}}
+	var st frameStats
 	for b.Loop() {
 		if r.ScrollOffset("list") > 5000000 {
 			r.SetScrollOffset("list", 0)
 		}
 		r.Handle(ev)
 		r.Draw(c)
+		st.add(c)
 	}
+	st.report(b, c)
 }
 
 func BenchmarkBuildList1000(b *testing.B) {
@@ -238,9 +270,171 @@ func BenchmarkHoverRedrawList1000(b *testing.B) {
 		{Kind: input.MouseMove, Pos: geom.Point{X: 600, Y: 260}},
 	}
 	i := 0
+	var st frameStats
 	for b.Loop() {
 		r.Handle(moves[i&1])
 		r.Draw(c)
+		st.add(c)
 		i++
 	}
+	st.report(b, c)
+}
+
+// The benchmarks below are the per-frame cost of interactions in a
+// 100,000-row virtual list on a Retina 2400x1600 canvas: what one frame of
+// each costs, and how much of the window it repaints.
+
+func BenchmarkHoverRedrawVirtual100000(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r := NewRoot(newList(100000).virtual)
+	r.Draw(c)
+	moves := []input.Event{
+		{Kind: input.MouseMove, Pos: geom.Point{X: 600, Y: 200}},
+		{Kind: input.MouseMove, Pos: geom.Point{X: 600, Y: 260}},
+	}
+	i := 0
+	var st frameStats
+	for b.Loop() {
+		r.Handle(moves[i&1])
+		r.Draw(c)
+		st.add(c)
+		i++
+	}
+	st.report(b, c)
+}
+
+// BenchmarkUnchangedFrame100000 draws a frame in which nothing changed: the
+// tree is rebuilt, laid out and fingerprinted, and nothing is painted.
+func BenchmarkUnchangedFrame100000(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	l := newList(100000)
+	h0 := liveHeap()
+	r := NewRoot(l.virtual)
+	r.Draw(c)
+	heap := liveHeap() - h0
+	var st frameStats
+	for b.Loop() {
+		r.Draw(c)
+		st.add(c)
+	}
+	st.report(b, c)
+	b.ReportMetric(float64(heap), "heap-B")
+}
+
+// BenchmarkAnimateFrame100000 is one frame of a 250 ms animation, a bar in
+// the list's header easing back and forth, on a 120 Hz clock.
+func BenchmarkAnimateFrame100000(b *testing.B) {
+	clock := time.Unix(0, 0)
+	defer func(old func() time.Time) { now = old }(now)
+	now = func() time.Time { return clock }
+	l := newList(100000)
+	target := float32(240)
+	r := NewRoot(func(cx *Ctx) *Node {
+		w := cx.Animate("bar", target, 250*time.Millisecond)
+		rows := List(len(l.titles), 52, func(i int) *Node { return l.row(cx, i) }).Key("list").Grow(1).Gap(2).Pad(geom.Insets{Left: 8, Right: 8, Bottom: 8})
+		bar := Draw(func(c *gfx.Canvas, r geom.Rect) { c.FillRoundRect(geom.Rect{X: r.X, Y: r.Y, W: w, H: r.H}, 2, accent) }).
+			W(240).H(4).Version(MixFloat(fnvOffset, w))
+		return Row(
+			Col().W(220),
+			Col(Row(Label("Actions", l.title, fg), Spacer(), bar).H(52).Align(Center).Pad(geom.Insets{Left: 20, Right: 20}), rows).Grow(1).Bg(panel).Radius(12).Clip(),
+		).Pad(geom.Insets{Top: 8, Right: 8, Bottom: 8})
+	})
+	r.Draw(c120)
+	var st frameStats
+	for b.Loop() {
+		clock = clock.Add(time.Second / 120)
+		r.Draw(c120)
+		st.add(c120)
+		if !r.Animating() {
+			target = 240 - target
+		}
+	}
+	st.report(b, c120)
+}
+
+var c120 = gfx.NewCanvas(2400, 1600, 2)
+
+// BenchmarkResizeVirtual100000 is one frame of a live window resize at
+// Retina size: a new canvas size forces a full relayout and repaint.
+func BenchmarkResizeVirtual100000(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r := NewRoot(newList(100000).virtual)
+	r.Draw(c)
+	i := 0
+	var st frameStats
+	for b.Loop() {
+		c.Resize(2400-(i&1)*8, 1600-(i&1)*6, 2)
+		r.Draw(c)
+		st.add(c)
+		i++
+	}
+	st.report(b, c)
+}
+
+// grid builds rows*cols plain nodes with no allocation of its own, so the
+// per-node cost of the tree shows on its own.
+func grid(rows, cols int) func(*Ctx) *Node {
+	return func(*Ctx) *Node {
+		col := Col().Gap(1).Pad(geom.All(8))
+		for range rows {
+			row := Row().Gap(1).H(14)
+			for j := range cols {
+				row.Add(Row().W(10).H(12).Bg(gfx.Color{R: uint8(j), G: 40, B: 60, A: 255}))
+			}
+			col.Add(row)
+		}
+		return col
+	}
+}
+
+// liveHeap returns the bytes of live heap objects after a collection.
+func liveHeap() int64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc)
+}
+
+func countNodes(n *Node) int {
+	total := 1
+	for _, c := range n.Children() {
+		total += countNodes(c)
+	}
+	return total
+}
+
+func reportPerNode(b *testing.B, nodes int) {
+	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N)/float64(nodes), "ns/node")
+}
+
+// BenchmarkNodes10000Unchanged is the per-node cost of a frame in which
+// nothing changed: build, layout and fingerprint, nothing painted.
+func BenchmarkNodes10000Unchanged(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	h0 := liveHeap()
+	r := NewRoot(grid(100, 99))
+	r.Draw(c)
+	nodes := countNodes(r.Tree())
+	heap := liveHeap() - h0
+	for b.Loop() {
+		r.Draw(c)
+	}
+	reportPerNode(b, nodes)
+	b.ReportMetric(float64(nodes), "nodes")
+	b.ReportMetric(float64(heap)/float64(nodes), "heap-B/node")
+}
+
+// BenchmarkNodes10000Repaint is BenchmarkNodes10000Unchanged with every
+// node painted again.
+func BenchmarkNodes10000Repaint(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r := NewRoot(grid(100, 99))
+	r.Draw(c)
+	nodes := countNodes(r.Tree())
+	for b.Loop() {
+		r.RepaintAll()
+		r.Draw(c)
+	}
+	reportPerNode(b, nodes)
+	b.ReportMetric(float64(nodes), "nodes")
 }

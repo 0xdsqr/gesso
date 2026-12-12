@@ -45,12 +45,54 @@ func newRoot() (*ui.Root, *gfx.Canvas) {
 	return r, c
 }
 
+// frameStats averages how much of the canvas each frame repainted, from
+// the canvas's Damage: the bounding box of the regions the frame painted.
+type frameStats struct {
+	px     float64
+	frames int
+}
+
+func (s *frameStats) add(c *gfx.Canvas) {
+	d := c.Damage
+	s.px += float64(d.W * d.H * c.Scale * c.Scale)
+	s.frames++
+}
+
+// report adds damage-px/op (device pixels repainted per frame) and damage-%
+// (their share of the canvas) to the benchmark's output.
+func (s *frameStats) report(b *testing.B, c *gfx.Canvas) {
+	px := 0.0
+	if s.frames > 0 {
+		px = s.px / float64(s.frames)
+	}
+	b.ReportMetric(px, "damage-px/op")
+	b.ReportMetric(px/float64(c.Width*c.Height)*100, "damage-%")
+}
+
 func BenchmarkFormFrame(b *testing.B) {
 	r, c := newRoot()
+	var st frameStats
 	for b.Loop() {
 		r.RepaintAll()
 		r.Draw(c)
+		st.add(c)
 	}
+	st.report(b, c)
+}
+
+// BenchmarkFormResize is one frame of a live window resize: a new canvas
+// size forces a full relayout and repaint of the 120-widget form.
+func BenchmarkFormResize(b *testing.B) {
+	r, c := newRoot()
+	i := 0
+	var st frameStats
+	for b.Loop() {
+		c.Resize(2400-(i&1)*8, 1600-(i&1)*6, 2)
+		r.Draw(c)
+		st.add(c)
+		i++
+	}
+	st.report(b, c)
 }
 
 func BenchmarkFormHover(b *testing.B) {
@@ -60,11 +102,14 @@ func BenchmarkFormHover(b *testing.B) {
 		{Kind: input.MouseMove, Pos: geom.Point{X: 60, Y: 80}},
 	}
 	i := 0
+	var st frameStats
 	for b.Loop() {
 		r.Handle(moves[i&1])
 		r.Draw(c)
+		st.add(c)
 		i++
 	}
+	st.report(b, c)
 }
 
 func BenchmarkSliderDrag(b *testing.B) {
@@ -76,11 +121,14 @@ func BenchmarkSliderDrag(b *testing.B) {
 	y := frame.Y + frame.H/2
 	r.Handle(input.Event{Kind: input.MouseDown, Pos: geom.Point{X: frame.X + 10, Y: y}})
 	i := 0
+	var st frameStats
 	for b.Loop() {
 		r.Handle(input.Event{Kind: input.MouseMove, Pos: geom.Point{X: frame.X + float32(i%int(frame.W)), Y: y}})
 		r.Draw(c)
+		st.add(c)
 		i++
 	}
+	st.report(b, c)
 }
 
 func BenchmarkTyping(b *testing.B) {
@@ -88,11 +136,15 @@ func BenchmarkTyping(b *testing.B) {
 	r.Focus("name")
 	ev := input.Event{Kind: input.KeyDown, Key: 'a', Text: "a"}
 	del := input.Event{Kind: input.KeyDown, Key: input.KeyBackspace}
+	r.Draw(c)
+	var st frameStats
 	for b.Loop() {
 		r.Handle(ev)
 		r.Draw(c)
+		st.add(c)
 		r.Handle(del)
 	}
+	st.report(b, c)
 }
 
 func BenchmarkTextAreaFrame(b *testing.B) {
@@ -125,11 +177,14 @@ func BenchmarkTextAreaType(b *testing.B) {
 	r.Draw(c)
 	ev := input.Event{Kind: input.KeyDown, Key: 'a', Text: "a"}
 	del := input.Event{Kind: input.KeyDown, Key: input.KeyBackspace}
+	var st frameStats
 	for b.Loop() {
 		r.Handle(ev)
 		r.Draw(c)
+		st.add(c)
 		r.Handle(del)
 	}
+	st.report(b, c)
 }
 
 func BenchmarkMenuOpenFrame(b *testing.B) {
@@ -187,14 +242,20 @@ func BenchmarkProgressFrame(b *testing.B) {
 	r.SetTheme(theme.Dark(theme.Fallback()))
 	c := gfx.NewCanvas(1600, 1200, 2)
 	r.Draw(c)
+	var st frameStats
 	for b.Loop() {
 		r.Draw(c)
+		st.add(c)
 	}
+	st.report(b, c)
 }
 
 func BenchmarkFormIdle(b *testing.B) {
 	r, c := newRoot()
+	var st frameStats
 	for b.Loop() {
 		r.Draw(c)
+		st.add(c)
 	}
+	st.report(b, c)
 }

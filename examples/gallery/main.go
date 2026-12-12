@@ -409,7 +409,8 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 
 func main() {
 	perf.Record("main")
-	probe := flag.Bool("probe-launch", false, "print launch timing as JSON after the first frame, then quit")
+	probe := flag.Bool("probe-launch", false, perf.LaunchUsage)
+	idle := flag.Duration("probe-idle", 0, perf.IdleUsage)
 	out := flag.String("png", "", "render one frame to this PNG file and quit")
 	appearance := flag.String("appearance", "system", "system, light or dark")
 	focus := flag.String("focus", "", "focus this key, as if by keyboard")
@@ -417,6 +418,7 @@ func main() {
 	rclick := flag.String("context", "", "key to right-click before rendering")
 	hover := flag.String("hover", "", "key to hover long enough for its tooltip")
 	flag.Parse()
+	probes := &perf.Probe{Launch: *probe, Idle: *idle}
 
 	s := &state{
 		notify: true, sync: true, period: 1, volume: 64, busy: true, swatch: gfx.Hex(0x8b6cf6), zoom: 1,
@@ -517,6 +519,7 @@ func main() {
 				Draw: func(c *gfx.Canvas) {
 					apply()
 					root.Draw(c)
+					probes.Draw()
 					if first {
 						first = false
 						perf.Record("first-draw")
@@ -525,11 +528,7 @@ func main() {
 				Event:     func(ev input.Event) bool { return root.Dispatch(ev, win) },
 				TextInput: root.TextInput,
 				FirstFrame: func() {
-					perf.Record("first-frame")
-					if *probe {
-						_ = perf.WriteProbe(os.Stdout, nil)
-						platform.Quit()
-					}
+					probes.FirstFrame(os.Stdout, nil, func() { platform.Post(platform.Quit) })
 				},
 				Closed: platform.Quit,
 			})

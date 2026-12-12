@@ -48,11 +48,41 @@ func iconPath() *Path {
 	return &p
 }
 
+// reportPixels reports throughput as millions of device pixels touched per
+// second, given the pixels one op covers.
+func reportPixels(b *testing.B, px int) {
+	b.ReportMetric(float64(px)*float64(b.N)/b.Elapsed().Seconds()/1e6, "Mpx/s")
+}
+
+// rectPixels returns the device pixels r covers at the benchmark scale.
+func rectPixels(r geom.Rect) int {
+	return int(r.W*retinaScale) * int(r.H*retinaScale)
+}
+
 func BenchmarkClearRetinaWindow(b *testing.B) {
 	c := NewCanvas(retinaW, retinaH, retinaScale)
 	for b.Loop() {
 		c.Clear(window)
 	}
+	reportPixels(b, retinaW*retinaH)
+}
+
+func BenchmarkFillRectOpaqueRetinaWindow(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	r := geom.Rect{W: float32(retinaW) / retinaScale, H: float32(retinaH) / retinaScale}
+	for b.Loop() {
+		c.FillRect(r, panel)
+	}
+	reportPixels(b, retinaW*retinaH)
+}
+
+func BenchmarkFillRoundRectPanel(b *testing.B) {
+	c := NewCanvas(retinaW, retinaH, retinaScale)
+	r := geom.Rect{X: 220, Y: 8, W: 972, H: 784}
+	for b.Loop() {
+		c.FillRoundRect(r, 12, panel)
+	}
+	reportPixels(b, rectPixels(r))
 }
 
 func BenchmarkFillRoundRectRetinaWindow(b *testing.B) {
@@ -65,16 +95,20 @@ func BenchmarkFillRoundRectRetinaWindow(b *testing.B) {
 
 func BenchmarkFillRectRow(b *testing.B) {
 	c := NewCanvas(retinaW, retinaH, retinaScale)
+	r := geom.Rect{X: 228, Y: 60, W: 380, H: 52}
 	for b.Loop() {
-		c.FillRect(geom.Rect{X: 228, Y: 60, W: 380, H: 52}, card)
+		c.FillRect(r, card)
 	}
+	reportPixels(b, rectPixels(r))
 }
 
 func BenchmarkFillRoundRectButton(b *testing.B) {
 	c := NewCanvas(retinaW, retinaH, retinaScale)
+	r := geom.Rect{X: 600, Y: 300, W: 120, H: 32}
 	for b.Loop() {
-		c.FillRoundRect(geom.Rect{X: 600, Y: 300, W: 120, H: 32}, 8, accent)
+		c.FillRoundRect(r, 8, accent)
 	}
+	reportPixels(b, rectPixels(r))
 }
 
 func BenchmarkStrokeRoundRectCard(b *testing.B) {
@@ -90,6 +124,7 @@ func BenchmarkBlendMaskGlyph(b *testing.B) {
 	for b.Loop() {
 		c.BlendMask(m, 18, 26, 18, 500, 400, text)
 	}
+	reportPixels(b, 18*26)
 }
 
 func BenchmarkBlendMaskLine(b *testing.B) {
@@ -100,6 +135,8 @@ func BenchmarkBlendMaskLine(b *testing.B) {
 			c.BlendMask(m, 18, 26, 18, 460+i*16, 400, text)
 		}
 	}
+	b.ReportMetric(60*float64(b.N)/b.Elapsed().Seconds()/1e6, "Mglyphs/s")
+	reportPixels(b, 60*18*26)
 }
 
 func BenchmarkBlendImageIcon(b *testing.B) {
@@ -109,6 +146,7 @@ func BenchmarkBlendImageIcon(b *testing.B) {
 	for b.Loop() {
 		c.BlendImage(icon, 1000, 500)
 	}
+	reportPixels(b, 192*192)
 }
 
 func BenchmarkFillPathCircle(b *testing.B) {
@@ -165,6 +203,7 @@ func BenchmarkFrameList(b *testing.B) {
 		}
 		c.PopClip()
 	}
+	reportPixels(b, retinaW*retinaH)
 }
 
 func BenchmarkFillShadowMenu(b *testing.B) {
@@ -174,6 +213,7 @@ func BenchmarkFillShadowMenu(b *testing.B) {
 	for b.Loop() {
 		c.FillShadow(r, 10, 24, sh)
 	}
+	reportPixels(b, rectPixels(r.Inset(geom.All(-12))))
 }
 
 func BenchmarkFillShadowMenuHole(b *testing.B) {
@@ -185,6 +225,7 @@ func BenchmarkFillShadowMenuHole(b *testing.B) {
 	for b.Loop() {
 		c.FillShadowAround(r, 10, 16, sh, hole)
 	}
+	reportPixels(b, rectPixels(r.Inset(geom.All(-8)))-rectPixels(hole))
 }
 
 func BenchmarkFillScrimRetinaWindow(b *testing.B) {
@@ -194,6 +235,7 @@ func BenchmarkFillScrimRetinaWindow(b *testing.B) {
 	for b.Loop() {
 		c.FillRect(geom.Rect{W: float32(retinaW) / retinaScale, H: float32(retinaH) / retinaScale}, scrim)
 	}
+	reportPixels(b, retinaW*retinaH)
 }
 
 func photo(w, h int) *Image {
@@ -215,6 +257,7 @@ func BenchmarkDrawImagePhoto(b *testing.B) {
 	for b.Loop() {
 		c.DrawImage(img, r, 0)
 	}
+	reportPixels(b, rectPixels(r))
 }
 
 func BenchmarkDrawImageRounded(b *testing.B) {
@@ -225,6 +268,7 @@ func BenchmarkDrawImageRounded(b *testing.B) {
 	for b.Loop() {
 		c.DrawImageCover(img, r, 24)
 	}
+	reportPixels(b, rectPixels(r))
 }
 
 func BenchmarkResamplePhoto(b *testing.B) {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
@@ -14,6 +15,12 @@ const (
 	short     = "Cache rendered glyph masks per face"
 	paragraph = "Rasterizing glyphs dominates frame time when lists scroll. This caches each face's glyph masks keyed by glyph, size and subpixel offset, so a repeated string costs a lookup per glyph. Masks are bounded per face and dropped when full; four horizontal subpixel positions keep text crisp without blurring, and nothing changes in the output."
 )
+
+// reportGlyphs reports text drawing throughput as glyphs (runes) drawn per
+// second, given the runes one op draws.
+func reportGlyphs(b *testing.B, runes int) {
+	b.ReportMetric(float64(runes)*float64(b.N)/b.Elapsed().Seconds()/1e6, "Mglyphs/s")
+}
 
 var (
 	sinkFloat  float32
@@ -80,6 +87,7 @@ func BenchmarkDrawShortWarm(b *testing.B) {
 	for b.Loop() {
 		fc.Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
 	}
+	reportGlyphs(b, utf8.RuneCountInString(short))
 }
 
 func BenchmarkDrawShortCold(b *testing.B) {
@@ -112,6 +120,27 @@ func BenchmarkDrawListWarm(b *testing.B) {
 			meta.Draw(c, "acme/render #482 · mira", geom.Point{X: 260, Y: float32(98 + i*56)}, gfx.Hex(0xa1a1a8))
 		}
 	}
+	reportGlyphs(b, 14*(utf8.RuneCountInString(short)+utf8.RuneCountInString("acme/render #482 · mira")))
+}
+
+func BenchmarkDrawParagraphWarm(b *testing.B) {
+	c := gfx.NewCanvas(2400, 1600, 2)
+	fc := Fallback().Face(13)
+	lines := fc.Wrap(paragraph, 520)
+	draw := func() {
+		for i, l := range lines {
+			fc.Draw(c, l, geom.Point{X: 40, Y: float32(60 + i*19)}, gfx.Hex(0xededef))
+		}
+	}
+	draw()
+	runes := 0
+	for _, l := range lines {
+		runes += utf8.RuneCountInString(l)
+	}
+	for b.Loop() {
+		draw()
+	}
+	reportGlyphs(b, runes)
 }
 
 func BenchmarkWrapParagraph(b *testing.B) {

@@ -27,7 +27,7 @@ var (
 
 func main() {
 	perf.Record("main")
-	probe := flag.Bool("probe-launch", false, "print launch timing as JSON after the first frame, then quit")
+	probe := perf.ProbeFlags()
 	n := flag.Int("n", 1000, "rows")
 	flag.Parse()
 
@@ -79,6 +79,7 @@ func main() {
 				Background:   panel,
 				Draw: func(c *gfx.Canvas) {
 					root.Draw(c)
+					probe.Draw()
 					if first {
 						first = false
 						perf.Record("first-draw")
@@ -86,11 +87,7 @@ func main() {
 				},
 				Event: func(ev input.Event) bool { return root.Dispatch(ev, win) },
 				FirstFrame: func() {
-					perf.Record("first-frame")
-					if *probe {
-						_ = perf.WriteProbe(os.Stdout, map[string]any{"rows": len(titles)})
-						platform.Quit()
-					}
+					probe.FirstFrame(os.Stdout, map[string]any{"rows": len(titles)}, func() { platform.Post(platform.Quit) })
 				},
 				Closed: platform.Quit,
 			})
