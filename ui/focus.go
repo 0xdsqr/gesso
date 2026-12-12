@@ -14,7 +14,7 @@ func (cx *Ctx) Focused(key string) bool { return key != "" && cx.r.focus == key 
 func (cx *Ctx) FocusVisible(key string) bool { return cx.Focused(key) && cx.r.focusVisible }
 
 // Focus gives keyboard focus to the node with key, shows its focus ring, and
-// scrolls it into view.
+// scrolls it into view. Focus is dropped when the node stops being built.
 func (r *Root) Focus(key string) { r.setFocus(key, true) }
 
 // Blur removes keyboard focus.
@@ -30,6 +30,7 @@ func (r *Root) setFocus(key string, visible bool) bool {
 				f.unmark()
 			}
 		}
+		r.composing = nil
 	}
 	changed := r.focus != key || r.focusVisible != visible
 	r.focus, r.focusVisible = key, visible && key != ""
@@ -39,18 +40,42 @@ func (r *Root) setFocus(key string, visible bool) bool {
 	return changed
 }
 
-func (r *Root) key(ev input.Event) (handled, redraw bool) {
+// keepFocus drops focus from a node that is no longer built, ending any
+// composition in its text field.
+func (r *Root) keepFocus() {
+	if r.focus == "" || r.find(r.focus) != nil {
+		return
+	}
+	if r.composing != nil {
+		r.composing.unmark()
+	}
+	r.focus, r.focusVisible, r.composing = "", false, nil
+}
+
+// focusPath sets r.path to the path from a root to the focused node, or
+// empties it when nothing has focus or an overlay that blocks the tree, such
+// as a modal, is above the focused node.
+func (r *Root) focusPath() {
 	if cap(r.path) < 64 {
 		r.path = make([]*Node, 0, 64)
 	}
 	r.path = r.path[:0]
-	if r.focus != "" {
-		for i := len(r.layers) - 1; i >= 0 && len(r.path) == 0; i-- {
-			r.path = r.layers[i].node.pathTo(r.focus, r.path)
+	if r.focus == "" {
+		return
+	}
+	for i := len(r.layers) - 1; i >= 0; i-- {
+		l := r.layers[i]
+		if r.path = l.node.pathTo(r.focus, r.path); len(r.path) > 0 || l.blocks() {
+			return
 		}
-		if len(r.path) == 0 {
-			r.path = r.tree.pathTo(r.focus, r.path)
-		}
+	}
+	r.path = r.tree.pathTo(r.focus, r.path)
+}
+
+func (r *Root) key(ev input.Event) (handled, redraw bool) {
+	r.focusPath()
+	if ev.Kind == input.Compose && len(r.path) > 0 {
+		r.composing = r.path[len(r.path)-1].field()
 	}
 	if len(r.path) == 0 {
 		root := r.tree
@@ -98,7 +123,7 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 func (r *Root) moveFocus(back bool) {
 	scope := r.tree
 	for i := len(r.layers) - 1; i >= 0; i-- {
-		if l := r.layers[i]; !l.passive && (l.dismiss != nil || l.modal) {
+		if l := r.layers[i]; l.blocks() {
 			scope = l.node
 			break
 		}

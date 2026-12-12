@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/0xdsqr/gesso/anim"
@@ -10,8 +11,11 @@ import (
 const glideFor = 160 * time.Millisecond
 
 func (r *Root) scrollBy(n *Node, ev input.Event) bool {
+	if ev.Delta.Y == 0 {
+		return false
+	}
 	old := r.scroll[n.key]
-	if ev.Precise || ev.Delta.Y == 0 {
+	if ev.Precise {
 		delete(r.glides, n.key)
 		off := min(max(old-ev.Delta.Y, 0), n.scrollMax)
 		r.scroll[n.key] = off
@@ -32,6 +36,18 @@ func (r *Root) scrollBy(n *Node, ev input.Event) bool {
 	*g = anim.At(old)
 	g.Set(to, now(), glideFor)
 	return to != old
+}
+
+// pruneScroll forgets the offsets of scrolling nodes the last build did not
+// lay out.
+func (r *Root) pruneScroll() {
+	live := r.arenas[r.flip^1].scrolled
+	for k := range r.scroll {
+		if !slices.Contains(live, k) {
+			delete(r.scroll, k)
+			delete(r.glides, k)
+		}
+	}
 }
 
 func (r *Root) glide() {

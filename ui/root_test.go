@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"strconv"
 	"testing"
 	"time"
@@ -603,5 +604,242 @@ func TestTooltipAfterLeavingAndReturning(t *testing.T) {
 	a.send(move(p))
 	if len(a.h.after) != 2 {
 		t.Errorf("wake-ups asked = %d, want one per hover", len(a.h.after))
+	}
+}
+
+func TestModalTakesKeysFromFocusBehindIt(t *testing.T) {
+	var f TextField
+	st := TextFieldStyle{Face: body(), Text: fg}
+	dialog, submitted, dismissed := false, 0, 0
+	a := newApp(300, 200, func(cx *Ctx) *Node {
+		if dialog {
+			cx.Overlay(Overlay{Place: Centered, Modal: true, OnDismiss: func() { dialog = false; dismissed++ }}, func() *Node {
+				return Col(button("ok", nil)).Key("dlg").W(100)
+			})
+		}
+		in := Row(f.Node(st, "", cx.Focused("in"))).Key("in").H(30).Focusable().OnKey(func(ev input.Event) bool {
+			if ev.Key == input.KeyEnter {
+				submitted++
+				return true
+			}
+			h, _ := f.Key(ev, Clipboard{})
+			return h
+		})
+		return Col(in, Spacer()).Shortcut('k', input.Command, func() { dialog = true })
+	})
+	a.click("in")
+	a.send(key('k', input.Command))
+	if len(a.r.layers) != 1 {
+		t.Fatal("modal did not open")
+	}
+	a.send(typed("x"), key(input.KeyEnter, 0))
+	if f.Text() != "" || submitted != 0 {
+		t.Errorf("keys reached the field behind a modal: text %q, submitted %d", f.Text(), submitted)
+	}
+	if active, _ := a.r.TextInput(); active {
+		t.Error("TextInput reports the field behind a modal as active")
+	}
+	a.send(key(input.KeyTab, 0))
+	if a.r.FocusedKey() != "ok" {
+		t.Errorf("Tab from behind a modal focused %q, want the modal's button", a.r.FocusedKey())
+	}
+	a.r.Focus("in")
+	a.send(key(input.KeyEscape, 0))
+	if dismissed != 1 {
+		t.Errorf("Escape dismissed the modal %d times", dismissed)
+	}
+	a.send(typed("y"))
+	if f.Text() != "y" {
+		t.Errorf("after the modal closed, typing gave %q", f.Text())
+	}
+}
+
+func TestRevealRowAfterAppend(t *testing.T) {
+	count := 10
+	a := newApp(100, 100, func(cx *Ctx) *Node {
+		return Col(List(count, 20, func(i int) *Node { return Col().H(20) }).Key("l").Grow(1))
+	})
+	a.r.RevealRow("l", count-1)
+	a.r.Draw(a.c)
+	count++
+	a.r.RevealRow("l", count-1)
+	a.r.Draw(a.c)
+	if got, want := a.r.ScrollOffset("l"), float32(count*20-100); got != want {
+		t.Errorf("revealed the appended row at offset %v, want %v", got, want)
+	}
+	a.r.RevealRow("l", count)
+	a.r.Draw(a.c)
+	if got, want := a.r.ScrollOffset("l"), float32(count*20-100); got != want {
+		t.Errorf("revealing a row past the end moved the offset to %v", got)
+	}
+	a.r.RevealRow("l", 0)
+	a.r.Draw(a.c)
+	if got := a.r.ScrollOffset("l"); got != 0 {
+		t.Errorf("revealing row 0 left the offset at %v", got)
+	}
+}
+
+func TestScrollSettersStopWheelGlide(t *testing.T) {
+	advance := clock(t)
+	a := newApp(100, 100, func(cx *Ctx) *Node {
+		s := Col().Key("s").ScrollY().Grow(1)
+		for i := range 20 {
+			s.Add(Col().Key("r" + strconv.Itoa(i)).H(20))
+		}
+		return Col(List(100, 20, func(i int) *Node { return Col().H(20) }).Key("l").Grow(1), s)
+	})
+	// The list fills the top half of the window, the column the bottom.
+	wheel := func(y float32) {
+		a.send(input.Event{Kind: input.Scroll, Pos: geom.Point{X: 50, Y: y}, Delta: geom.Point{Y: -40}})
+	}
+	check := func(name, key string, want float32) {
+		t.Helper()
+		advance(50 * time.Millisecond)
+		a.r.Draw(a.c)
+		advance(time.Second)
+		a.r.Draw(a.c)
+		if got := a.r.ScrollOffset(key); got != want {
+			t.Errorf("%s set the offset to %v, but a wheel glide moved it to %v", name, want, got)
+		}
+	}
+	wheel(25)
+	a.r.RevealRow("l", 50)
+	check("RevealRow", "l", 50*20+20-50)
+	wheel(25)
+	a.r.SetScrollOffset("l", 300)
+	check("SetScrollOffset", "l", 300)
+	a.r.SetScrollOffset("s", 300)
+	a.r.Draw(a.c)
+	wheel(75)
+	a.r.Reveal("r1")
+	check("Reveal", "s", 20)
+}
+
+func TestHorizontalWheelKeepsGlide(t *testing.T) {
+	advance := clock(t)
+	a := newApp(100, 100, func(cx *Ctx) *Node {
+		return Col(List(100, 20, func(i int) *Node { return Col().H(20) }).Key("l").Grow(1))
+	})
+	p := geom.Point{X: 50, Y: 50}
+	a.send(input.Event{Kind: input.Scroll, Pos: p, Delta: geom.Point{Y: -40}})
+	a.send(input.Event{Kind: input.Scroll, Pos: p, Delta: geom.Point{X: -10}})
+	advance(time.Second)
+	a.r.Draw(a.c)
+	if got := a.r.ScrollOffset("l"); got != 40 {
+		t.Errorf("a sideways wheel step during a glide left the offset at %v, want 40", got)
+	}
+}
+
+func TestScrollForgottenWithNode(t *testing.T) {
+	show := true
+	a := newApp(100, 100, func(cx *Ctx) *Node {
+		if !show {
+			return Col()
+		}
+		return Col(List(100, 20, func(i int) *Node { return Col().H(20) }).Key("l").Grow(1))
+	})
+	a.r.SetScrollOffset("l", 200)
+	a.r.Draw(a.c)
+	show = false
+	a.r.Draw(a.c)
+	if len(a.r.scroll) != 0 {
+		t.Errorf("scroll offsets kept for removed nodes: %v", a.r.scroll)
+	}
+	show = true
+	a.r.Draw(a.c)
+	if got := a.r.ScrollOffset("l"); got != 0 {
+		t.Errorf("a list shown again kept offset %v", got)
+	}
+}
+
+func TestTooltipWakesAfterClick(t *testing.T) {
+	advance := clock(t)
+	a := newApp(300, 200, func(cx *Ctx) *Node { return Col(button("b", nil).Tooltip("Hint"), Spacer()) })
+	p := at(a.node("b"))
+	a.send(move(p))
+	advance(time.Second)
+	a.r.Draw(a.c)
+	if len(a.r.layers) != 1 {
+		t.Fatal("tooltip not shown")
+	}
+	wakes := len(a.h.after)
+	a.send(down(p), up(p))
+	if len(a.r.layers) != 0 {
+		t.Fatal("tooltip still shown right after the click")
+	}
+	if len(a.h.after) == wakes {
+		t.Error("no wake-up asked after the click, so the tooltip waits for an unrelated redraw")
+	}
+	advance(time.Second)
+	a.r.Draw(a.c)
+	if len(a.r.layers) != 1 {
+		t.Error("tooltip not shown again after the click")
+	}
+}
+
+func TestOverflowingTextRepaintsCleanly(t *testing.T) {
+	msg := "one two three four five six seven"
+	view := func(cx *Ctx) *Node {
+		return Col(Row(Text(msg, body(), fg).W(60)).H(16), Spacer())
+	}
+	a := newApp(200, 200, view)
+	msg = "x"
+	a.r.Draw(a.c)
+	b := newApp(200, 200, view)
+	if !bytes.Equal(a.c.Pix, b.c.Pix) {
+		t.Error("partial repaint differs from a full one: text drawn outside its frame was left behind")
+	}
+}
+
+func TestFocusDroppedWithNode(t *testing.T) {
+	var f TextField
+	st := TextFieldStyle{Face: body(), Text: fg}
+	show, popup := true, true
+	a := newApp(300, 200, func(cx *Ctx) *Node {
+		if popup {
+			cx.Overlay(Overlay{At: geom.Rect{X: 10, Y: 10}}, func() *Node { return button("pop", nil) })
+		}
+		c := Col()
+		if show {
+			c.Add(Row(f.Node(st, "", cx.Focused("in"))).Key("in").H(30).Focusable().OnKey(func(ev input.Event) bool {
+				h, _ := f.Key(ev, Clipboard{})
+				return h
+			}))
+		}
+		return c
+	})
+	a.r.Focus("pop")
+	a.r.Draw(a.c)
+	if a.r.FocusedKey() != "pop" {
+		t.Errorf("focus on a node in an overlay was dropped: %q", a.r.FocusedKey())
+	}
+	a.r.Focus("in")
+	a.send(input.Event{Kind: input.Compose, Text: "に"})
+	if !f.Composing() {
+		t.Fatal("field not composing")
+	}
+	show = false
+	a.r.Draw(a.c)
+	if k := a.r.FocusedKey(); k != "" {
+		t.Errorf("focus stayed on removed node %q", k)
+	}
+	if f.Composing() {
+		t.Error("the removed field is still composing")
+	}
+	show = true
+	a.r.Draw(a.c)
+	if k := a.r.FocusedKey(); k != "" {
+		t.Errorf("focus came back to %q when the node reappeared", k)
+	}
+}
+
+func TestCtxNowFollowsClock(t *testing.T) {
+	advance := clock(t)
+	var got []time.Time
+	a := newApp(100, 100, func(cx *Ctx) *Node { got = append(got, cx.Now()); return Col() })
+	advance(time.Second)
+	a.r.Draw(a.c)
+	if len(got) != 2 || got[1].Sub(got[0]) != time.Second {
+		t.Errorf("Ctx.Now gave %v, want the root's clock", got)
 	}
 }

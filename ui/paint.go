@@ -71,6 +71,9 @@ func (n *Node) paintText(c *gfx.Canvas) {
 	box := n.frame.Inset(n.pad)
 	m := n.face.Metrics()
 	lh := n.lineHeight()
+	// Lines that overflow the frame are cut off, as partial repaint only
+	// covers the frame.
+	c.PushClip(n.frame.Inset(geom.All(-damageMargin)))
 	clip := c.ClipRect()
 	y := box.Y + (lh-m.LineHeight)/2 + m.Ascent
 	for _, l := range n.lines(box.W) {
@@ -83,6 +86,7 @@ func (n *Node) paintText(c *gfx.Canvas) {
 		}
 		y += lh
 	}
+	c.PopClip()
 }
 
 func splitLines(s string) []string { return strings.Split(s, "\n") }

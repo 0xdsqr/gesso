@@ -256,3 +256,62 @@ func TestNilChildrenAreSkipped(t *testing.T) {
 		t.Error("layout with nil children failed")
 	}
 }
+
+func TestInnerDragInsideDraggable(t *testing.T) {
+	var f TextField
+	st := TextFieldStyle{Face: body(), Text: fg}
+	var slid geom.Point
+	dragging := false
+	a := newApp(300, 200, func(cx *Ctx) *Node {
+		dragging = cx.Dragging("card")
+		return Col(
+			Col(
+				Col().Key("slider").W(200).H(20).OnDrag(func(p geom.Point, _ geom.Rect) { slid = p }),
+				Row(f.Node(st, "", cx.Focused("field"))).Key("field").W(200).H(20).Focusable().OnPointer(func(ev input.Event, _ geom.Rect) { f.Pointer(ev) }),
+				button("btn", nil),
+			).Key("card").W(260).H(120).Pad(geom.All(10)).Draggable("card"),
+			Spacer(),
+		)
+	})
+	drag := func(k string) geom.Point {
+		p := at(a.node(k))
+		p.X -= 30
+		to := geom.Point{X: p.X + 60, Y: p.Y}
+		a.send(down(p), move(geom.Point{X: p.X + 2, Y: p.Y}), move(geom.Point{X: p.X + 30, Y: p.Y}), move(to))
+		return to
+	}
+	if to := drag("slider"); dragging || slid != to {
+		t.Errorf("slider got moves up to %v, want %v; card dragging %v", slid, to, dragging)
+	}
+	a.send(up(slid))
+	f.SetText("some text to select")
+	a.r.Draw(a.c)
+	drag("field")
+	if lo, hi := f.Selection(); dragging || lo == hi {
+		t.Errorf("dragging in a field selected %d..%d; card dragging %v", lo, hi, dragging)
+	}
+	a.send(up(at(a.node("field"))))
+	drag("btn")
+	if !dragging {
+		t.Error("dragging from a button in the card did not drag the card")
+	}
+}
+
+func TestDragGhostKeepsOffset(t *testing.T) {
+	a := newApp(300, 200, func(cx *Ctx) *Node {
+		return Col(Col().Key("card").W(80).H(40).Offset(10, 10).Bg(gfx.Hex(0xff0000)).Draggable(1), Spacer())
+	})
+	before := a.node("card").Frame()
+	src := at(a.node("card"))
+	a.send(down(src), move(geom.Point{X: src.X + 100, Y: src.Y + 100}))
+	if after := a.node("card").Frame(); after != before {
+		t.Errorf("source frame after a drag frame = %v, laid out at %v", after, before)
+	}
+	// The ghost's top left corner follows the pointer from where it was
+	// grabbed, so it lands 100 points right of and below the source.
+	ghost := geom.Point{X: before.X + 100 + 2, Y: before.Y + 100 + 2}
+	i := int(ghost.Y)*a.c.Stride + int(ghost.X)*4
+	if px := a.c.Pix[i : i+4]; px[0] != 255 || px[1] != 0 || px[2] != 0 {
+		t.Errorf("ghost pixel at %v = %v, want the card's red", ghost, px)
+	}
+}

@@ -109,6 +109,9 @@ func (f *TextField) Text() string {
 func (f *TextField) Composing() bool { return f.markLen > 0 }
 
 func (f *TextField) compose(s string) {
+	if s == "" && f.markLen == 0 {
+		return
+	}
 	if f.markLen == 0 {
 		if lo, hi := f.Selection(); lo != hi {
 			f.coalesce = editNone
@@ -155,6 +158,7 @@ func (f *TextField) Selection() (start, end int) {
 // Select selects from anchor to cursor, leaving the caret at cursor. Both are
 // clamped to the text.
 func (f *TextField) Select(anchor, cursor int) {
+	f.unmark()
 	f.anchor = min(max(anchor, 0), len(f.text))
 	f.cursor = min(max(cursor, 0), len(f.text))
 	f.coalesce = editNone
@@ -186,11 +190,13 @@ func (f *TextField) Redo() bool { return f.restore(&f.redo, &f.undo, false) }
 // the text changed. Tabs become spaces, and so do newlines in a single-line
 // field.
 func (f *TextField) Insert(s string) bool {
+	f.unmark()
 	f.coalesce = editNone
 	return f.replace(editNone, []rune(f.clean(s)))
 }
 
 func (f *TextField) restore(from, to *[]change, undo bool) bool {
+	f.unmark()
 	if len(*from) == 0 {
 		return false
 	}
@@ -572,7 +578,7 @@ func (f *TextField) lineEnd(i int) int {
 func (f *TextField) lineLast(l int) int {
 	sp := f.lines[l]
 	if l+1 < len(f.lines) && f.lines[l+1].start == sp.end && sp.end > sp.start {
-		return sp.end - 1
+		return f.snap(sp.end - 1)
 	}
 	return sp.end
 }
@@ -909,13 +915,13 @@ func (r *Root) TextInput() (active bool, caret geom.Rect) {
 	if r.focus == "" || r.tree == nil {
 		return false, geom.Rect{}
 	}
-	n := r.find(r.focus)
-	if n == nil {
+	if r.focusPath(); len(r.path) == 0 {
 		return false, geom.Rect{}
 	}
-	f := n.field()
+	f := r.path[len(r.path)-1].field()
 	if f == nil {
 		return false, geom.Rect{}
 	}
+	r.composing = f
 	return true, f.caret
 }

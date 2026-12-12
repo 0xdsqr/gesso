@@ -30,9 +30,12 @@ type Root struct {
 	cursor     input.Cursor
 	scroll     scrollOffsets
 	reveal     string
+	revealRow  string
+	revealAt   int
 
 	focus        string
 	focusVisible bool
+	composing    *TextField // the focused text field, as an input method last saw it
 	path         []*Node
 	keys         []string
 
@@ -113,12 +116,15 @@ func (r *Root) Draw(c *gfx.Canvas) {
 		}
 		r.cursor = cursorOf(r.hit(r.pointer))
 	}
+	r.keepFocus()
 	if r.reveal != "" {
 		if r.revealNow(r.reveal) {
 			r.build()
 		}
 		r.reveal = ""
 	}
+	r.revealRow = ""
+	r.pruneScroll()
 	c.Damage = geom.Rect{}
 	for _, dirty := range r.damaged(c) {
 		c.Damage = union(c.Damage, dirty)
@@ -166,6 +172,7 @@ func (r *Root) revealNow(key string) bool {
 		return false
 	}
 	r.scroll[sc.key] = min(max(off, 0), sc.scrollMax)
+	delete(r.glides, sc.key)
 	return true
 }
 
@@ -235,7 +242,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		}
 		hit := r.hit(ev.Pos)
 		r.press = keyOf(hit)
-		r.hoverAt = now()
+		r.hoverAt, r.tipWaker = now(), ""
 		changed := r.setFocus(keyOf(r.top(ev.Pos).focusAt(ev.Pos)), false)
 		if hit != nil && hit.ext != nil {
 			switch {
@@ -306,7 +313,10 @@ func (r *Root) ScrollOffset(key string) float32 { return r.scroll[key] }
 
 // SetScrollOffset scrolls the node with key to off points from the top. The
 // offset is clamped to the content at the next layout.
-func (r *Root) SetScrollOffset(key string, off float32) { r.scroll[key] = off }
+func (r *Root) SetScrollOffset(key string, off float32) {
+	r.scroll[key] = off
+	delete(r.glides, key)
+}
 
 func (r *Root) build() {
 	prev := building
@@ -316,6 +326,7 @@ func (r *Root) build() {
 	building = a
 	r.reqs = r.reqs[:0]
 	r.tree = r.view(&r.cx)
+	r.markReveal(r.tree)
 	r.tree.forget()
 	r.tree.place(geom.Rect{W: r.size.W, H: r.size.H}, r.scroll)
 	r.placeLayers()

@@ -7,16 +7,18 @@ import (
 )
 
 type listSpec struct {
-	count int
-	rowH  float32
-	row   func(i int) *Node
-	first int
+	count  int
+	rowH   float32
+	row    func(i int) *Node
+	first  int
+	reveal int // row to scroll into view, plus one; 0 for none
 }
 
 // List returns a vertically scrolling list of count rows, each rowHeight
 // points tall. Only the rows in view are built, by calling row with their
 // index, so a list costs the same whatever its length. It has no height of
-// its own, so give it one with [Node.H] or [Node.Grow]. The list needs a key.
+// its own, so give it one with [Node.H] or [Node.Grow]. The list needs a key,
+// and forgets its scroll position when not shown for a frame.
 func List(count int, rowHeight float32, row func(i int) *Node) *Node {
 	n := newNode()
 	n.axis, n.scroll, n.clip = Vertical, true, true
@@ -40,8 +42,16 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 	n.scrollMax = max(content-inner.H, 0)
 	off := float32(0)
 	if offsets != nil {
-		off = min(max(offsets[n.key], 0), n.scrollMax)
+		off = offsets[n.key]
+		if i := l.reveal - 1; i >= 0 && i < l.count {
+			top := float32(i) * step
+			off = min(max(off, top+l.rowH-inner.H), top)
+		}
+		off = min(max(off, 0), n.scrollMax)
 		offsets[n.key] = off
+		if building != nil {
+			building.scrolled = append(building.scrolled, n.key)
+		}
 	}
 	first := max(int(math.Floor(float64(off/step))), 0)
 	last := min(int(math.Ceil(float64((off+inner.H)/step))), l.count)
@@ -58,26 +68,23 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 	}
 }
 
-// RevealRow scrolls the list with listKey just enough to show row i.
+// RevealRow scrolls the list with listKey just enough to show row i, on the
+// next frame. The row may be one added since the last frame.
 func (r *Root) RevealRow(listKey string, i int) {
-	if r.tree == nil {
+	if i < 0 {
 		return
 	}
-	n := r.tree.Find(listKey)
-	if n == nil || n.list == nil || i < 0 || i >= n.list.count {
+	r.revealRow, r.revealAt = listKey, i
+	delete(r.glides, listKey)
+}
+
+// markReveal hands a pending [Root.RevealRow] to its list if it is under n,
+// for placeList to apply.
+func (r *Root) markReveal(n *Node) {
+	if r.revealRow == "" {
 		return
 	}
-	view := n.frame.Inset(n.pad)
-	step := n.list.rowH + n.gap
-	top, bottom := float32(i)*step, float32(i)*step+n.list.rowH
-	off := r.scroll[listKey]
-	switch {
-	case top < off:
-		off = top
-	case bottom > off+view.H:
-		off = bottom - view.H
-	default:
-		return
+	if l := n.Find(r.revealRow); l != nil && l.list != nil {
+		l.list.reveal, r.revealRow = r.revealAt+1, ""
 	}
-	r.scroll[listKey] = min(max(off, 0), n.scrollMax)
 }

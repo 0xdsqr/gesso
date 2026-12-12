@@ -44,13 +44,13 @@ type Overlay struct {
 	MinWidth float32
 	// MatchWidth makes the overlay at least as wide as the anchor.
 	MatchWidth bool
-	// Modal dims the window behind the overlay and blocks clicks and Tab from
-	// reaching it.
+	// Modal dims the window behind the overlay and blocks clicks, keys and Tab
+	// from reaching it, even when a node behind it has focus.
 	Modal bool
 	// OnDismiss makes the overlay dismissable: it is called for a click outside
 	// the overlay or Escape. The dismissing click does not reach the tree, and
-	// Tab stays within the overlay. Without it the overlay stays until the
-	// view stops asking for it.
+	// keys and Tab stay within the overlay. Without it the overlay stays until
+	// the view stops asking for it.
 	OnDismiss func()
 }
 
@@ -66,6 +66,10 @@ type layer struct {
 	modal   bool
 	passive bool
 }
+
+// blocks reports whether the layer keeps clicks, Tab and keys from what is
+// below it.
+func (l layer) blocks() bool { return !l.passive && (l.dismiss != nil || l.modal) }
 
 const (
 	overlayMargin = 8
@@ -123,6 +127,7 @@ func (r *Root) placeLayer(q overlayReq) {
 	if n == nil {
 		return
 	}
+	r.markReveal(n)
 	n.forget()
 	w := max(n.intrinsic().W, q.o.MinWidth)
 	if q.o.MatchWidth {
@@ -222,7 +227,7 @@ func (r *Root) target(p geom.Point) *Node {
 		if l.node.frame.Contains(p) {
 			return l.node
 		}
-		if l.dismiss != nil || l.modal {
+		if l.blocks() {
 			return nil
 		}
 	}

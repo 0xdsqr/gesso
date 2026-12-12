@@ -202,6 +202,9 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 		off := min(max(offsets[n.key], 0), n.scrollMax)
 		offsets[n.key] = off
 		pos = -off
+		if building != nil {
+			building.scrolled = append(building.scrolled, n.key)
+		}
 	}
 	_, availCross := split(n.axis, inner.Size())
 	for _, c := range n.children {

@@ -13,6 +13,9 @@ type arena struct {
 	kids  pool[*Node]
 	exts  pool[nodeExt]
 	lists pool[listSpec]
+
+	// scrolled holds the keys of the scrolling nodes laid out.
+	scrolled []string
 }
 
 func (a *arena) reset() {
@@ -20,6 +23,7 @@ func (a *arena) reset() {
 	a.kids.reset()
 	a.exts.reset()
 	a.lists.reset()
+	a.scrolled = a.scrolled[:0]
 }
 
 func (a *arena) finish() {

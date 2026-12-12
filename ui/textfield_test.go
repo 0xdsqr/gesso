@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -394,5 +395,81 @@ func TestAreaWrapKeepsEmojiWhole(t *testing.T) {
 		if sp.start == sp.end {
 			t.Errorf("empty line %v at a width narrower than one emoji", sp)
 		}
+	}
+}
+
+func TestLineEndAtSoftWrapKeepsClusterWhole(t *testing.T) {
+	st := TextFieldStyle{Face: body(), Text: fg}
+	f := TextField{Multiline: true}
+	// Each é is an e and a combining accent: two runes, one character.
+	f.SetText(strings.Repeat("e\u0301", 40))
+	a := Col(f.AreaNode(st, "", true, 60, 20, 1))
+	a.Layout(geom.Size{W: 60, H: 400})
+	a.Paint(gfx.NewCanvas(60, 400, 1))
+	if len(f.lines) < 2 {
+		t.Fatalf("expected wrapping, got %v", f.lines)
+	}
+	type stroke struct {
+		name string
+		key  input.Key
+		mods input.Modifiers
+	}
+	for _, k := range []stroke{{"Command-Right", input.KeyArrowRight, input.Command}, {"Command-End", input.KeyEnd, input.Command}, {"Control-E", 'e', input.Control}} {
+		f.Select(0, 0)
+		press(&f, k.key, k.mods)
+		if lo, _ := f.Selection(); !text.Boundary(f.text, lo) {
+			t.Errorf("%s put the caret at %d, inside a character (line %v)", k.name, lo, f.lines[0])
+		}
+	}
+	for _, k := range []stroke{{"Command-Delete", input.KeyDelete, input.Command}, {"Control-K", 'k', input.Control}} {
+		f.SetText(strings.Repeat("e\u0301", 40))
+		f.Select(0, 0)
+		press(&f, k.key, k.mods)
+		if s := f.Text(); strings.HasPrefix(s, "\u0301") {
+			t.Errorf("%s left an orphan accent at the start: %+q", k.name, s[:4])
+		}
+	}
+}
+
+func TestEditsWhileComposingEndComposition(t *testing.T) {
+	for name, edit := range map[string]func(f *TextField){
+		"Undo":      func(f *TextField) { f.Undo() },
+		"Redo":      func(f *TextField) { f.Undo(); f.Redo() },
+		"Insert":    func(f *TextField) { f.Insert("!") },
+		"Select":    func(f *TextField) { f.Select(1, 6) },
+		"SelectAll": func(f *TextField) { f.SelectAll() },
+	} {
+		var f TextField
+		typeInto(&f, "hello")
+		f.Key(input.Event{Kind: input.Compose, Text: "xyz"}, Clipboard{})
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("%s while composing panicked: %v", name, p)
+				}
+			}()
+			edit(&f)
+			if f.Composing() {
+				t.Errorf("%s left the composition open", name)
+			}
+			_ = f.Text()
+			lo, hi := f.Selection()
+			if hi > len([]rune(f.Text())) || lo > hi {
+				t.Errorf("%s left the selection %d..%d outside %q", name, lo, hi, f.Text())
+			}
+		}()
+	}
+}
+
+func TestEmptyComposeKeepsSelection(t *testing.T) {
+	var f TextField
+	f.SetText("hello")
+	f.SelectAll()
+	f.Key(input.Event{Kind: input.Compose, Text: ""}, Clipboard{})
+	if f.Text() != "hello" || f.Composing() {
+		t.Errorf("empty Compose turned %q into %q (composing %v)", "hello", f.Text(), f.Composing())
+	}
+	if lo, hi := f.Selection(); lo != 0 || hi != 5 {
+		t.Errorf("empty Compose changed the selection to %d..%d", lo, hi)
 	}
 }

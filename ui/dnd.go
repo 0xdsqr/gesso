@@ -135,7 +135,7 @@ func (r *Root) handleDrag(ev input.Event) (handled, redraw, ok bool) {
 		if ev.Button != input.ButtonLeft || r.target(ev.Pos) == nil {
 			return false, false, false
 		}
-		if n := r.top(ev.Pos).draggableAt(ev.Pos); n != nil {
+		if n := r.top(ev.Pos).draggableAt(ev.Pos); n != nil && !tracksPointer(r.hit(ev.Pos), n) {
 			d.src, d.data, d.start = n.key, n.ext.dragData, ev.Pos
 			d.out, d.paths, d.text, d.end = n.ext.dragOut, slices.Clone(n.ext.outPaths), n.ext.outText, n.ext.outEnd
 			d.offset = geom.Point{X: ev.Pos.X - n.frame.X, Y: ev.Pos.Y - n.frame.Y}
@@ -298,6 +298,13 @@ func (n *Node) dropTarget(d Drop) *Node {
 		return n
 	}
 	return nil
+}
+
+// tracksPointer reports whether hit, pressed inside the draggable n, follows
+// the pointer itself, as a slider or text field does, so the press is not
+// the start of a drag.
+func tracksPointer(hit, n *Node) bool {
+	return hit != nil && hit != n && hit.ext != nil && (hit.ext.onDrag != nil || hit.ext.onPointer != nil || hit.ext.field != nil)
 }
 
 func (n *Node) draggableAt(p geom.Point) *Node {

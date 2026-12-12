@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"time"
 
 	"github.com/0xdsqr/gesso/anim"
@@ -24,7 +25,8 @@ func (cx *Ctx) Animate(key string, target float32, dur time.Duration) float32 {
 	t := now()
 	if e == nil {
 		e = &animEntry{v: anim.At(target)}
-		r.anims[key] = e
+		// Copy the key so a caller's key+suffix stays on its stack.
+		r.anims[strings.Clone(key)] = e
 	} else if e.v.Target() != target {
 		e.v.Set(target, t, dur)
 	}
@@ -38,6 +40,10 @@ func (cx *Ctx) Animate(key string, target float32, dur time.Duration) float32 {
 // KeepAnimating asks for another frame after this one, for animations the
 // view drives itself.
 func (cx *Ctx) KeepAnimating() { cx.r.animating = true }
+
+// Now returns the time that [Ctx.Animate], scrolling and tooltips go by. Use
+// it for animations the view drives itself, so they keep in step.
+func (cx *Ctx) Now() time.Time { return now() }
 
 // Animating reports whether the last frame asked for another.
 func (r *Root) Animating() bool { return r.animating }
