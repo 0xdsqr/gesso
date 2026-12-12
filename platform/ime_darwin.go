@@ -29,6 +29,12 @@ func (w *Window) textActive() bool {
 }
 
 func (w *Window) keyDown(self, ev objc.ID) {
+	if w.ime.marked != "" && !w.textActive() {
+		// Focus left the text field mid-composition: end it rather than
+		// sending the next keys through the input method.
+		w.ime.marked = ""
+		w.view.Send(sel("inputContext")).Send(sel("discardMarkedText"))
+	}
 	if !w.textActive() && w.ime.marked == "" {
 		if !w.dispatch(ev, keyEvent(ev)) {
 			self.SendSuper(sel("keyDown:"), ev)
@@ -66,6 +72,16 @@ func (w *Window) insertText(s string) {
 	}
 	w.ime.consumed = true
 	w.dispatch(0, input.Event{Kind: input.KeyDown, Text: s})
+}
+
+// commitMarked finishes any composition in progress as typed text, as a
+// click elsewhere should, and tells the input method it is over.
+func (w *Window) commitMarked() {
+	if w.ime.marked == "" {
+		return
+	}
+	w.insertText(w.ime.marked)
+	w.view.Send(sel("inputContext")).Send(sel("discardMarkedText"))
 }
 
 func (w *Window) setMarked(s string) {

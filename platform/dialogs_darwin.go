@@ -17,6 +17,9 @@ var (
 	colorChanged func(gfx.Color)
 )
 
+// OpenFile shows an open panel as a sheet on the window and calls done with
+// the chosen paths, or nil if the user cancelled. If the window has closed,
+// the panel runs on its own instead.
 func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
 	p := class("NSOpenPanel").Send(sel("openPanel"))
 	p.Send(sel("setCanChooseFiles:"), !o.Folders)
@@ -39,6 +42,10 @@ func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
 	})
 }
 
+// SaveFile shows a save panel as a sheet on the window and calls done with
+// the chosen path, or "" if the user cancelled. The system has already asked
+// about replacing an existing file. If the window has closed, the panel runs
+// on its own instead.
 func (w *Window) SaveFile(o SaveOptions, done func(path string)) {
 	p := class("NSSavePanel").Send(sel("savePanel"))
 	p.Send(sel("setCanCreateDirectories:"), true)
@@ -106,7 +113,16 @@ func (w *Window) sheet(p objc.ID, done func(ok bool)) {
 	p.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
 }
 
+// Alert shows an alert as a sheet on the window and calls done, if not nil,
+// with the index in o.Buttons of the button pressed, or -1 if the window has
+// closed.
 func (w *Window) Alert(o AlertOptions, done func(button int)) {
+	if !w.open {
+		if done != nil {
+			done(-1)
+		}
+		return
+	}
 	a := class("NSAlert").Send(sel("alloc")).Send(sel("init"))
 	a.Send(sel("setAlertStyle:"), [...]uint{1, 0, 2}[min(o.Style, AlertCritical)])
 	a.Send(sel("setMessageText:"), nsString(o.Message))
@@ -133,6 +149,9 @@ func (w *Window) Alert(o AlertOptions, done func(button int)) {
 	a.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
 }
 
+// PickColor shows the system colour panel starting at initial, and calls
+// changed each time the user picks a colour, until PickColor is called
+// again.
 func (w *Window) PickColor(initial gfx.Color, changed func(gfx.Color)) {
 	p := class("NSColorPanel").Send(sel("sharedColorPanel"))
 	colorChanged = nil

@@ -28,6 +28,10 @@ var app struct {
 	byWindow map[objc.ID]*Window
 }
 
+// Window is a native window. Its methods must be called on the main
+// goroutine, except [Window.InvalidateAfter]. Once the window has closed they
+// do nothing, except that [Window.OpenFile] and [Window.SaveFile] then run
+// their panels on their own and [Window.Alert] answers -1.
 type Window struct {
 	opts      WindowOptions
 	ns, view  objc.ID
@@ -41,6 +45,9 @@ type Window struct {
 	ime       imeState
 }
 
+// Run starts the application and blocks until [Quit] is called. Open windows
+// from Options.Ready. It must be called from the main goroutine, and only
+// once.
 func Run(opts Options) error {
 	if app.running {
 		return errors.New("platform: Run called twice")
@@ -71,6 +78,7 @@ func Run(opts Options) error {
 	return nil
 }
 
+// Quit stops the application, making [Run] return.
 func Quit() {
 	if !app.running {
 		return
@@ -83,6 +91,7 @@ func Quit() {
 	app.nsApp.Send(sel("postEvent:atStart:"), ev, true)
 }
 
+// OpenWindow opens a window, centres it on screen, and brings it to the front.
 func OpenWindow(o WindowOptions) *Window {
 	if o.Width <= 0 || o.Height <= 0 {
 		o.Width, o.Height = 1024, 700
@@ -145,16 +154,21 @@ func OpenWindow(o WindowOptions) *Window {
 	return w
 }
 
+// Invalidate asks for the window to be redrawn soon.
 func (w *Window) Invalidate() {
 	if w.open {
 		w.view.Send(sel("setNeedsDisplay:"), true)
 	}
 }
 
+// InvalidateAfter calls [Window.Invalidate] after d, as for a blinking caret.
+// It may be called from any goroutine.
 func (w *Window) InvalidateAfter(d time.Duration) {
 	time.AfterFunc(d, func() { Post(w.Invalidate) })
 }
 
+// RequestFrame asks for a redraw on the next display refresh. Animations call
+// it every frame they move.
 func (w *Window) RequestFrame() {
 	if !w.open || w.wantFrame {
 		return
@@ -173,23 +187,32 @@ func (w *Window) RequestFrame() {
 	w.view.Send(sel("performSelector:withObject:afterDelay:"), sel("stTick:"), objc.ID(0), 1.0/60)
 }
 
+// SetCursor changes the pointer shape over the window.
 func (w *Window) SetCursor(c input.Cursor) {
-	if c == w.cursor {
+	if !w.open || c == w.cursor {
 		return
 	}
 	w.cursor = c
 	nsCursor(c).Send(sel("set"))
 }
 
+// StartDrag moves the window with the pointer, as when dragging a title bar.
+// Call it while handling a left MouseDown; at any other time it returns false
+// and does nothing.
 func (w *Window) StartDrag() bool {
-	if w.event == 0 || objc.Send[uint](w.event, sel("type")) != nsEventTypeLeftMouseDown {
+	if !w.open || w.event == 0 || objc.Send[uint](w.event, sel("type")) != nsEventTypeLeftMouseDown {
 		return false
 	}
 	w.ns.Send(sel("performWindowDragWithEvent:"), w.event)
 	return true
 }
 
+// TitleBarDoubleClick does what the user's settings say a double click on a
+// title bar should: zoom, minimise, or nothing.
 func (w *Window) TitleBarDoubleClick() {
+	if !w.open {
+		return
+	}
 	defaults := class("NSUserDefaults").Send(sel("standardUserDefaults"))
 	switch goString(defaults.Send(sel("stringForKey:"), nsString("AppleActionOnDoubleClick"))) {
 	case "None":
@@ -200,6 +223,8 @@ func (w *Window) TitleBarDoubleClick() {
 	}
 }
 
+// SetAppearance switches the window between light and dark and sets the
+// colour shown behind frames.
 func (w *Window) SetAppearance(dark bool, bg gfx.Color) {
 	if !w.open {
 		return
@@ -209,6 +234,7 @@ func (w *Window) SetAppearance(dark bool, bg gfx.Color) {
 	w.Invalidate()
 }
 
+// SystemDark reports whether the system is in dark mode.
 func SystemDark() bool {
 	v := class("NSUserDefaults").Send(sel("standardUserDefaults")).Send(sel("stringForKey:"), nsString("AppleInterfaceStyle"))
 	return v != 0 && goString(v) == "Dark"
@@ -227,6 +253,7 @@ func nsColor(c gfx.Color) objc.ID {
 		float64(c.R)/255, float64(c.G)/255, float64(c.B)/255, 1.0)
 }
 
+// Focus brings the window to the front and makes it receive keys.
 func (w *Window) Focus() {
 	if !w.open {
 		return
@@ -235,12 +262,14 @@ func (w *Window) Focus() {
 	app.nsApp.Send(sel("activateIgnoringOtherApps:"), true)
 }
 
+// Close closes the window, as if the user clicked its close button.
 func (w *Window) Close() {
 	if w.open {
 		w.ns.Send(sel("close"))
 	}
 }
 
+// IsOpen reports whether the window is still open.
 func (w *Window) IsOpen() bool { return w.open }
 
 func (w *Window) closed() {
@@ -279,7 +308,7 @@ func (w *Window) present() {
 	}
 	c := w.canvas
 	c.Resize(pw, ph, float32(scale))
-	c.Damage = geom.Rect{W: float32(pw), H: float32(ph)}
+	c.Damage = geom.Rect{W: float32(bounds.Size.W), H: float32(bounds.Size.H)}
 	w.opts.Draw(c)
 	if c.Damage.Empty() && w.firstDone {
 		return
@@ -372,12 +401,14 @@ func registerClasses() error {
 			}
 		}},
 		{Cmd: sel("mouseDown:"), Fn: onView(func(w *Window, ev objc.ID) {
+			w.commitMarked()
 			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseDown, input.ButtonLeft))
 		})},
 		{Cmd: sel("mouseUp:"), Fn: onView(func(w *Window, ev objc.ID) {
 			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseUp, input.ButtonLeft))
 		})},
 		{Cmd: sel("rightMouseDown:"), Fn: onView(func(w *Window, ev objc.ID) {
+			w.commitMarked()
 			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseDown, input.ButtonRight))
 		})},
 		{Cmd: sel("rightMouseUp:"), Fn: onView(func(w *Window, ev objc.ID) {
