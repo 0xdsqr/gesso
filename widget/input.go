@@ -7,36 +7,52 @@ import (
 	"github.com/0xdsqr/gesso/ui"
 )
 
+// TextInput is a single-line text field.
 type TextInput struct {
-	Field       *ui.TextField
+	// Field holds the text and editing state. Keep it across frames.
+	Field *ui.TextField
+	// Placeholder is shown while the field is empty.
 	Placeholder string
-	Secret      bool
-	Disabled    bool
-	OnChange    func(string)
-	OnSubmit    func(string)
+	// Secret hides the text behind dots, and stops it being copied.
+	Secret bool
+	// Disabled greys the field out and ignores input.
+	Disabled bool
+	// OnChange, if set, is called with the new text after each edit.
+	OnChange func(string)
+	// OnSubmit, if set, is called with the text when Return is pressed.
+	OnSubmit func(string)
 }
 
+// TextArea is a multi-line text field that grows to fit its text.
 type TextArea struct {
-	Field       *ui.TextField
+	// Field holds the text and editing state. Keep it across frames.
+	Field *ui.TextField
+	// Placeholder is shown while the area is empty.
 	Placeholder string
-	Width       float32
-	Lines       int
-	Disabled    bool
-	OnChange    func(string)
+	// Width fixes the area's width; zero takes it from layout.
+	Width float32
+	// Lines is the fewest lines the area shows, at least 1.
+	Lines int
+	// Disabled greys the area out and ignores input.
+	Disabled bool
+	// OnChange, if set, is called with the new text after each edit.
+	OnChange func(string)
 }
 
+// Node returns the input. It takes focus when clicked or tabbed to.
 func (in TextInput) Node(cx *ui.Ctx, key string) *ui.Node {
 	t := cx.Theme()
 	style, bg, border, focused := fieldLook(cx, key, in.Disabled)
 	if in.Secret {
 		style.Mask = '•'
-		in.Field.NoCopy = true
 	}
 	n := ui.Row(in.Field.Node(style, in.Placeholder, focused).Grow(1)).Align(ui.Center).
 		Key(key).H(t.Size.Control).Pad(geom.Sym(0, 9)).Radius(t.Radius.M).Bg(bg).Border(1, border)
 	return fieldInput(cx, n, in.Field, in.Disabled, in.OnChange, in.OnSubmit)
 }
 
+// Node returns the area, setting Field.Multiline. It takes focus when
+// clicked or tabbed to.
 func (in TextArea) Node(cx *ui.Ctx, key string) *ui.Node {
 	t := cx.Theme()
 	style, bg, border, focused := fieldLook(cx, key, in.Disabled)

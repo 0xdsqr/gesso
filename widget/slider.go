@@ -9,16 +9,27 @@ import (
 	"github.com/0xdsqr/gesso/ui"
 )
 
+// Slider picks a number in a range by dragging a knob along a rail.
 type Slider struct {
-	Value    float32
-	Min      float32
-	Max      float32
-	Step     float32
+	// Value is the current value.
+	Value float32
+	// Min is the value at the left end.
+	Min float32
+	// Max is the value at the right end. A Max not above Min is treated as
+	// Min+1.
+	Max float32
+	// Step, if positive, snaps values to multiples of Step from Min and sets the
+	// arrow-key increment. Zero gives continuous values and arrow keys that move
+	// by a hundredth of the range.
+	Step float32
+	// Disabled greys the slider out and ignores input.
 	Disabled bool
 }
 
 const knob = 16
 
+// Node returns a 200-point-wide slider, calling onChange with each new value
+// from dragging or the arrow, Home and End keys.
 func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -62,6 +73,9 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 	return n.OnDrag(func(p geom.Point, f geom.Rect) {
 		set(s.Min + clamp((p.X-f.X-knob/2)/max(f.W-knob, 1), 0, 1)*(s.Max-s.Min))
 	}).Focusable().OnKey(func(ev input.Event) bool {
+		if ev.Mods&^input.Shift != 0 {
+			return false
+		}
 		switch ev.Key {
 		case input.KeyArrowLeft, input.KeyArrowDown:
 			set(s.Value - step)

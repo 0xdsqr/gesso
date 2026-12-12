@@ -9,19 +9,33 @@ import (
 	"github.com/0xdsqr/gesso/ui"
 )
 
+// MenuItem is one row of a [Menu].
 type MenuItem struct {
-	Label     string
-	Shortcut  string
-	Icon      func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
-	Checked   bool
-	Danger    bool
-	Disabled  bool
+	// Label is the item's text.
+	Label string
+	// Shortcut is a hint shown at the right, such as "⌘C". It does not bind the
+	// key.
+	Shortcut string
+	// Icon, if set, draws an icon before the label.
+	Icon func(c *gfx.Canvas, r geom.Rect, col gfx.Color)
+	// Checked shows a tick before the label.
+	Checked bool
+	// Danger colours the item red, for destructive actions.
+	Danger bool
+	// Disabled greys the item out and skips it.
+	Disabled bool
+	// Separator makes the item a dividing line; its other fields are ignored.
 	Separator bool
-	Run       func()
+	// Run is called when the item is chosen, after the menu closes.
+	Run func()
 }
 
+// Menu is a list of items shown in an overlay, chosen with the pointer or
+// the arrow keys and Return.
 type Menu struct {
+	// Items are the menu's rows.
 	Items []MenuItem
+	// Width fixes the menu's width; zero sizes it to its items.
 	Width float32
 }
 
@@ -45,6 +59,10 @@ func (m Menu) step(from, dir int) int {
 	return from
 }
 
+// Node returns the menu panel and takes keyboard focus. Show it with
+// [ui.Ctx.Overlay]. close is called when an item is chosen and should stop
+// showing the overlay; give the overlay an OnDismiss for Escape and clicks
+// outside.
 func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -111,6 +129,9 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 		list.Add(row)
 	}
 	return list.OnKey(func(ev input.Event) bool {
+		if ev.Mods&^input.Shift != 0 {
+			return false
+		}
 		switch ev.Key {
 		case input.KeyArrowDown:
 			st.active = m.step(st.active, 1)
@@ -130,14 +151,22 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 	})
 }
 
+// Select is a button that opens a menu of options and shows the chosen one.
 type Select struct {
-	Options     []string
-	Selected    int
+	// Options are the choices.
+	Options []string
+	// Selected is the index of the chosen option, or -1 for none.
+	Selected int
+	// Placeholder is shown when no option is chosen.
 	Placeholder string
-	Disabled    bool
-	Width       float32
+	// Disabled greys the select out and ignores clicks.
+	Disabled bool
+	// Width fixes the select's width; zero sizes it to its label.
+	Width float32
 }
 
+// Node returns the select, calling onChange with the index of the option
+// chosen. It opens on click, or the down arrow when focused.
 func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -180,6 +209,9 @@ func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 		})
 	}
 	return n.OnClick(toggle).Focusable().OnKey(func(ev input.Event) bool {
+		if ev.Mods&^input.Shift != 0 {
+			return false
+		}
 		if ev.Key == input.KeyArrowDown && !open {
 			toggle()
 			return true
@@ -188,14 +220,24 @@ func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	})
 }
 
+// Dialog is a modal panel in the middle of the window with a title, message,
+// optional content, and a row of actions.
 type Dialog struct {
-	Title   string
+	// Title is the dialog's heading.
+	Title string
+	// Message is wrapped text under the title.
 	Message string
-	Body    *ui.Node
+	// Body, if set, is shown under the message.
+	Body *ui.Node
+	// Actions are shown right-aligned at the bottom, usually buttons.
 	Actions []*ui.Node
-	Width   float32
+	// Width is the dialog's width; zero gives 420 points.
+	Width float32
 }
 
+// Show displays the dialog for this frame, dimming the window behind it.
+// onDismiss is called for Escape or a click outside the dialog. Call Show
+// every frame the dialog should stay open.
 func (d Dialog) Show(cx *ui.Ctx, key string, onDismiss func()) {
 	t := cx.Theme()
 	c := t.Color

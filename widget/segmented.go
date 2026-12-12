@@ -9,12 +9,18 @@ import (
 	"github.com/0xdsqr/gesso/ui"
 )
 
+// Segmented is a row of mutually exclusive options joined into one control.
 type Segmented struct {
-	Options  []string
+	// Options are the segment labels.
+	Options []string
+	// Selected is the index of the chosen segment.
 	Selected int
+	// Disabled greys the control out and ignores clicks.
 	Disabled bool
 }
 
+// Node returns the control, calling onChange with the index of the segment
+// clicked, or moved to with the arrow keys.
 func (s Segmented) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -45,6 +51,9 @@ func (s Segmented) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	}
 	sel, count := s.Selected, len(s.Options)
 	return n.Focusable().OnKey(func(ev input.Event) bool {
+		if ev.Mods&^input.Shift != 0 {
+			return false
+		}
 		switch ev.Key {
 		case input.KeyArrowLeft:
 			if sel > 0 {

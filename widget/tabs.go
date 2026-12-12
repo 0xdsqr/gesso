@@ -11,11 +11,16 @@ import (
 	"github.com/0xdsqr/gesso/ui"
 )
 
+// Tabs is a row of tab labels with an underline under the selected one.
 type Tabs struct {
-	Options  []string
+	// Options are the tab labels.
+	Options []string
+	// Selected is the index of the selected tab.
 	Selected int
 }
 
+// Node returns the tab row, calling onChange with the index of the tab
+// clicked, or moved to with the arrow keys while the row has focus.
 func (s Tabs) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -46,6 +51,9 @@ func (s Tabs) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	}
 	sel, count := s.Selected, len(s.Options)
 	return ui.Col(row, ui.Col().H(1).Bg(c.Divider)).Focusable().Key(key + ":bar").OnKey(func(ev input.Event) bool {
+		if ev.Mods&^input.Shift != 0 {
+			return false
+		}
 		switch {
 		case ev.Key == input.KeyArrowLeft && sel > 0:
 			onChange(sel - 1)
@@ -58,13 +66,18 @@ func (s Tabs) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	})
 }
 
+// Progress is a thin bar showing how far a task has got.
 type Progress struct {
-	Value         float32
+	// Value is the fraction done, from 0 to 1.
+	Value float32
+	// Indeterminate shows a sweeping bar for tasks of unknown length, and keeps
+	// the window animating while shown.
 	Indeterminate bool
 }
 
 const sweep = 1400 * time.Millisecond
 
+// Node returns the bar, 6 points tall. Give it a width or let it grow.
 func (p Progress) Node(cx *ui.Ctx) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
