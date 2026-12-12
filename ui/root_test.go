@@ -224,6 +224,44 @@ func TestAnimate(t *testing.T) {
 	}
 }
 
+func TestFocusedListScrollsFromKeyboard(t *testing.T) {
+	a := newApp(200, 100, func(cx *Ctx) *Node {
+		return Col(List(1000, 20, func(i int) *Node {
+			return Label(strconv.Itoa(i), body(), fg)
+		}).Key("list").Focusable().Grow(1))
+	})
+	steps := []struct {
+		k    input.Key
+		want float32
+	}{
+		{input.KeyArrowDown, 20},
+		{input.KeyArrowDown, 40},
+		{input.KeyArrowUp, 20},
+		{input.KeyPageDown, 100},
+		{input.KeyPageUp, 20},
+		{input.KeyEnd, 1000*20 - 100},
+		{input.KeyArrowDown, 1000*20 - 100},
+		{input.KeyHome, 0},
+		{input.KeyArrowUp, 0},
+	}
+	a.r.Focus("list")
+	for _, s := range steps {
+		if !a.send(key(s.k, 0)) {
+			t.Fatalf("key %v not handled", s.k)
+		}
+		if got := a.r.ScrollOffset("list"); got != s.want {
+			t.Fatalf("after key %v offset = %v, want %v", s.k, got, s.want)
+		}
+	}
+	if a.send(key(input.KeyArrowDown, input.Command)) {
+		t.Error("Command-Down was handled by the list")
+	}
+	a.r.Blur()
+	if a.send(key(input.KeyArrowDown, 0)) {
+		t.Error("an unfocused list scrolled")
+	}
+}
+
 func TestListBuildsOnlyVisibleRows(t *testing.T) {
 	built := map[int]bool{}
 	a := newApp(200, 100, func(cx *Ctx) *Node {

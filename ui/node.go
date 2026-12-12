@@ -301,7 +301,9 @@ func (n *Node) Cursor(c input.Cursor) *Node { n.cursor = c; return n }
 // ScrollY makes the node a vertically scrolling column that clips its
 // children. It has no height of its own, so give it one with [Node.H] or
 // [Node.Grow]. The node needs a key to remember its scroll position, which is
-// forgotten when the node is not laid out for a frame.
+// forgotten when the node is not laid out for a frame. Made [Node.Focusable],
+// it also scrolls with the arrow keys, Page Up, Page Down, Home and End while
+// it has focus.
 func (n *Node) ScrollY() *Node { n.scroll, n.clip, n.axis = true, true, Vertical; return n }
 
 // Offset moves the node from where layout put it, without affecting its

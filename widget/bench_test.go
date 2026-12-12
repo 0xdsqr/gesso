@@ -259,3 +259,52 @@ func BenchmarkFormIdle(b *testing.B) {
 	}
 	st.report(b, c)
 }
+
+// diffRoot draws a diff of a file of n lines, every line shown, in a
+// Retina window the size of the form benchmarks.
+func diffRoot(n int, split bool) (*ui.Root, *gfx.Canvas) {
+	f := fixture(n, 50, 1<<30)
+	r := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		return ui.Col(Diff{File: f, Split: split}.Node(cx, "diff").Grow(1))
+	})
+	r.SetTheme(theme.Dark(theme.Fallback()))
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r.Draw(c)
+	return r, c
+}
+
+func benchDiffFrame(b *testing.B, n int, split bool) {
+	r, c := diffRoot(n, split)
+	for b.Loop() {
+		r.RepaintAll()
+		r.Draw(c)
+	}
+}
+
+func BenchmarkDiffFrame200(b *testing.B) { benchDiffFrame(b, 200, false) }
+
+func BenchmarkDiffFrame50000(b *testing.B) { benchDiffFrame(b, 50_000, false) }
+
+func BenchmarkDiffFrameSplit50000(b *testing.B) { benchDiffFrame(b, 50_000, true) }
+
+func BenchmarkDiffScroll50000(b *testing.B) {
+	r, c := diffRoot(50_000, false)
+	ev := input.Event{Kind: input.Scroll, Pos: geom.Point{X: 400, Y: 400}, Precise: true}
+	i := 0
+	for b.Loop() {
+		ev.Delta.Y = -37
+		if i%200 >= 100 {
+			ev.Delta.Y = 37
+		}
+		r.Handle(ev)
+		r.Draw(c)
+		i++
+	}
+}
+
+func BenchmarkDiffIdle50000(b *testing.B) {
+	r, c := diffRoot(50_000, false)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}

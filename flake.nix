@@ -64,6 +64,11 @@
                 bin = "${self.packages.${system}.gesso}/bin";
               in
               {
+                diff = {
+                  type = "app";
+                  program = "${bin}/diff";
+                  meta.description = "Run the code diff example";
+                };
                 gallery = {
                   type = "app";
                   program = "${bin}/gallery";

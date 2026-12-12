@@ -37,3 +37,4 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Documentation and tests.** Doc comments on every exported name, unit tests, and a gallery of examples.
 - [ ] **A first release.** A stable `v0.1` API with semantic versioning.
 - [ ] **Infinite canvas.** A pannable, zoomable surface that holds tiles and panels, arranged like a tiling window manager inside one window, with pinch and scroll to move around.
+- [ ] **Code diff.** Line and word diffs of two texts or a `git diff` patch, shown unified or side by side in a virtualized view with line numbers, word highlights, expandable unchanged lines and a hook for syntax colours.

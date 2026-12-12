@@ -13,6 +13,7 @@ buildGoModule {
   vendorHash = "sha256-KStge0dgkhiH3VyG97CYMGRbLj6mBBzGcFgUvfU0vTw=";
   subPackages = [
     "cmd/launchbench"
+    "examples/diff"
     "examples/gallery"
     "examples/hello"
     "examples/rows"

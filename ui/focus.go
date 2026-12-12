@@ -116,8 +116,42 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 			n.onClick()
 			return true, true
 		}
+	case ev.Mods == 0 && r.focus != "":
+		if n := r.path[len(r.path)-1]; n.key == r.focus && n.scroll && r.scrollKey(n, ev.Key) {
+			return true, true
+		}
 	}
 	return false, false
+}
+
+// scrollKey scrolls a focused scrolling node by a line for the arrow keys, by
+// a page for Page Up and Page Down, and to either end for Home and End.
+func (r *Root) scrollKey(n *Node, k input.Key) bool {
+	line := float32(40)
+	if n.list != nil {
+		line = n.list.rowH + n.gap
+	}
+	page := max(n.frame.Inset(n.pad).H-line, line)
+	off := r.scroll[n.key]
+	switch k {
+	case input.KeyArrowUp:
+		off -= line
+	case input.KeyArrowDown:
+		off += line
+	case input.KeyPageUp:
+		off -= page
+	case input.KeyPageDown:
+		off += page
+	case input.KeyHome:
+		off = 0
+	case input.KeyEnd:
+		off = n.scrollMax
+	default:
+		return false
+	}
+	delete(r.glides, n.key)
+	r.scroll[n.key] = min(max(off, 0), n.scrollMax)
+	return true
 }
 
 func (r *Root) moveFocus(back bool) {

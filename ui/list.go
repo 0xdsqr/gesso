@@ -18,7 +18,9 @@ type listSpec struct {
 // points tall. Only the rows in view are built, by calling row with their
 // index, so a list costs the same whatever its length. It has no height of
 // its own, so give it one with [Node.H] or [Node.Grow]. The list needs a key,
-// and forgets its scroll position when not shown for a frame.
+// and forgets its scroll position when not shown for a frame. Like
+// [Node.ScrollY], a focusable list scrolls from the keyboard, a row at a time
+// with the arrow keys.
 func List(count int, rowHeight float32, row func(i int) *Node) *Node {
 	n := newNode()
 	n.axis, n.scroll, n.clip = Vertical, true, true
