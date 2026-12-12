@@ -30,7 +30,7 @@ func (r *Root) scrollBy(n *Node, ev input.Event) bool {
 	}
 	to := min(max(from-ev.Delta.Y, 0), n.scrollMax)
 	*g = anim.At(old)
-	g.Set(to, time.Now(), glideFor)
+	g.Set(to, now(), glideFor)
 	return to != old
 }
 
@@ -38,10 +38,10 @@ func (r *Root) glide() {
 	if len(r.glides) == 0 {
 		return
 	}
-	now := time.Now()
+	t := now()
 	for k, g := range r.glides {
-		r.scroll[k] = g.Get(now)
-		if !g.Active(now) {
+		r.scroll[k] = g.Get(t)
+		if !g.Active(t) {
 			delete(r.glides, k)
 		}
 	}

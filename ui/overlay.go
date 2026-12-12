@@ -7,26 +7,51 @@ import (
 	"github.com/0xdsqr/gesso/gfx"
 )
 
+// Placement is where an overlay goes relative to its anchor. Overlays that
+// would run off the window flip to the other side, and are kept inside it.
 type Placement uint8
 
 const (
+	// Below places the overlay under the anchor, aligned to its left edge.
 	Below Placement = iota
+	// BelowEnd places the overlay under the anchor, aligned to its right edge.
 	BelowEnd
+	// BelowCenter places the overlay under the anchor, centred on it.
 	BelowCenter
+	// Above places the overlay over the anchor, aligned to its left edge.
 	Above
+	// RightOf places the overlay beside the anchor's right edge, aligned to its
+	// top, as for submenus.
 	RightOf
+	// Centered places the overlay in the middle of the window, as for dialogs.
 	Centered
 )
 
+// Overlay configures a layer drawn above the tree, such as a menu, popover
+// or dialog.
 type Overlay struct {
-	Anchor     string
-	At         geom.Rect
-	Place      Placement
-	Gap        float32
-	MinWidth   float32
+	// Anchor is the key of the node to place the overlay against. If set and no
+	// such node exists, the overlay is not shown.
+	Anchor string
+	// At is the rectangle to place the overlay against when Anchor is empty,
+	// such as the pointer position for a context menu.
+	At geom.Rect
+	// Place is where the overlay goes relative to the anchor.
+	Place Placement
+	// Gap is the space between the anchor and the overlay.
+	Gap float32
+	// MinWidth is the narrowest the overlay may be.
+	MinWidth float32
+	// MatchWidth makes the overlay at least as wide as the anchor.
 	MatchWidth bool
-	Modal      bool
-	OnDismiss  func()
+	// Modal dims the window behind the overlay and blocks clicks and Tab from
+	// reaching it.
+	Modal bool
+	// OnDismiss makes the overlay dismissable: it is called for a click outside
+	// the overlay or Escape. The dismissing click does not reach the tree, and
+	// Tab stays within the overlay. Without it the overlay stays until the
+	// view stops asking for it.
+	OnDismiss func()
 }
 
 type overlayReq struct {
@@ -47,12 +72,17 @@ const (
 	tooltipDelay  = 600 * time.Millisecond
 )
 
+// Overlay shows the node returned by build as a layer above the tree for
+// this frame. Ask for it every frame it should stay open; [Ctx.Open] is a
+// convenient place to remember that.
 func (cx *Ctx) Overlay(o Overlay, build func() *Node) {
 	cx.r.reqs = append(cx.r.reqs, overlayReq{o: o, build: build})
 }
 
+// Open reports whether the popup with key is open.
 func (cx *Ctx) Open(key string) bool { return cx.r.open[key] }
 
+// SetOpen opens or closes the popup with key and asks for a redraw.
 func (cx *Ctx) SetOpen(key string, open bool) {
 	r := cx.r
 	if r.open == nil {
@@ -68,6 +98,8 @@ func (cx *Ctx) SetOpen(key string, open bool) {
 	}
 }
 
+// Focus gives keyboard focus to the node with key, keeping the focus ring
+// shown or hidden as it is.
 func (cx *Ctx) Focus(key string) { cx.r.setFocus(key, cx.r.focusVisible) }
 
 func (r *Root) placeLayers() {
@@ -146,7 +178,7 @@ func (r *Root) placeTooltip() {
 	if n == nil || n.ext == nil || n.ext.tooltip == "" {
 		return
 	}
-	if wait := tooltipDelay - time.Since(r.hoverAt); wait > 0 {
+	if wait := tooltipDelay - now().Sub(r.hoverAt); wait > 0 {
 		if w, ok := r.host.(waker); ok && r.tipWaker != r.hover {
 			r.tipWaker = r.hover
 			w.InvalidateAfter(wait + time.Millisecond)
@@ -165,6 +197,8 @@ func (r *Root) placeTooltip() {
 	})
 }
 
+// Find returns the node with key in the overlays, topmost first, or the
+// tree, or nil.
 func (r *Root) Find(key string) *Node { return r.find(key) }
 
 func (r *Root) find(key string) *Node {
@@ -220,12 +254,18 @@ func (r *Root) dismissTop() bool {
 	return false
 }
 
+// Shadow draws a soft shadow of col under the node, blur points soft and
+// moved down by dy.
 func (n *Node) Shadow(col gfx.Color, blur, dy float32) *Node {
 	e := n.extra()
 	e.shadow, e.shadowBlur, e.shadowY = col, blur, dy
 	return n
 }
 
+// Tooltip shows s in a small label under the node after the pointer rests on
+// it. The node needs a key.
 func (n *Node) Tooltip(s string) *Node { n.extra().tooltip = s; return n }
 
+// OnContextMenu calls fn with the pointer position on a right click over the
+// node.
 func (n *Node) OnContextMenu(fn func(p geom.Point)) *Node { n.extra().onContext = fn; return n }

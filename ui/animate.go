@@ -11,28 +11,35 @@ type animEntry struct {
 	gen uint32
 }
 
+// Animate returns a value that eases toward target over dur, remembered by
+// key. The first call starts at target; later calls with a new target ease
+// from wherever the value is. While it moves the root keeps requesting
+// frames. A value not asked for during a frame is forgotten.
 func (cx *Ctx) Animate(key string, target float32, dur time.Duration) float32 {
 	r := cx.r
 	if r.anims == nil {
 		r.anims = map[string]*animEntry{}
 	}
 	e := r.anims[key]
-	now := time.Now()
+	t := now()
 	if e == nil {
 		e = &animEntry{v: anim.At(target)}
 		r.anims[key] = e
 	} else if e.v.Target() != target {
-		e.v.Set(target, now, dur)
+		e.v.Set(target, t, dur)
 	}
 	e.gen = r.animGen
-	if e.v.Active(now) {
+	if e.v.Active(t) {
 		r.animating = true
 	}
-	return e.v.Get(now)
+	return e.v.Get(t)
 }
 
+// KeepAnimating asks for another frame after this one, for animations the
+// view drives itself.
 func (cx *Ctx) KeepAnimating() { cx.r.animating = true }
 
+// Animating reports whether the last frame asked for another.
 func (r *Root) Animating() bool { return r.animating }
 
 func (r *Root) pruneAnims() {

@@ -10,6 +10,8 @@ import (
 	"github.com/0xdsqr/gesso/theme"
 )
 
+// Root drives an interface: it builds the tree from its view each frame,
+// paints it, and routes input to it. Create one with [NewRoot].
 type Root struct {
 	view   func(*Ctx) *Node
 	cx     Ctx
@@ -52,14 +54,24 @@ type Root struct {
 	hasBg    bool
 }
 
+// Ctx is passed to the view function. It answers questions about the
+// interface's state while the tree is built: what is hovered, pressed,
+// focused or open, the window size, and the theme.
 type Ctx struct{ r *Root }
 
+// Hovered reports whether the pointer is over the node with key. Only nodes
+// with a click, drag, pointer or tooltip handler can be hovered, and the
+// innermost such node under the pointer wins.
 func (cx *Ctx) Hovered(key string) bool { return key != "" && cx.r.hover == key }
 
+// Pressed reports whether the left button went down on the node with key and
+// is still held. As with [Ctx.Hovered], only nodes with handlers count.
 func (cx *Ctx) Pressed(key string) bool { return key != "" && cx.r.press == key }
 
+// Size returns the window's size in points.
 func (cx *Ctx) Size() geom.Size { return cx.r.size }
 
+// Theme returns the root's theme, or the default dark theme if none is set.
 func (cx *Ctx) Theme() *theme.Theme {
 	if cx.r.theme == nil {
 		cx.r.theme = theme.Dark(theme.Fallback())
@@ -67,16 +79,25 @@ func (cx *Ctx) Theme() *theme.Theme {
 	return cx.r.theme
 }
 
+// SetTheme sets the theme the view draws with. Ask the window to redraw
+// afterwards.
 func (r *Root) SetTheme(t *theme.Theme) { r.theme = t }
 
+// Theme returns the root's theme, or the default dark theme if none is set.
 func (r *Root) Theme() *theme.Theme { return r.cx.Theme() }
 
+// NewRoot returns a root that builds its tree with view. The view is called
+// at least once per frame, and again when hover changes mid-frame, so it
+// should be quick and free of side effects.
 func NewRoot(view func(*Ctx) *Node) *Root {
 	r := &Root{view: view, scroll: scrollOffsets{}, arenas: newArenas()}
 	r.cx.r = r
 	return r
 }
 
+// Draw builds the tree for the canvas size, paints the regions that changed
+// since the last frame, and sets c.Damage to their union. Call it from the
+// window's Draw callback.
 func (r *Root) Draw(c *gfx.Canvas) {
 	r.size = c.Size()
 	r.animGen++
@@ -124,6 +145,8 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	}
 }
 
+// Reveal scrolls the nearest scrolling ancestor of the node with key so the
+// node is in view, on the next frame.
 func (r *Root) Reveal(key string) { r.reveal = key }
 
 func (r *Root) revealNow(key string) bool {
@@ -160,6 +183,9 @@ func findInScroll(n *Node, key string, sc *Node) (*Node, *Node) {
 	return nil, nil
 }
 
+// Handle routes ev to the tree and reports whether anything handled it and
+// whether the window needs redrawing. Most programs call [Root.Dispatch]
+// instead.
 func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	if r.tree == nil {
 		return false, false
@@ -208,7 +234,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		}
 		hit := r.hit(ev.Pos)
 		r.press = keyOf(hit)
-		r.hoverAt = time.Now()
+		r.hoverAt = now()
 		changed := r.setFocus(keyOf(r.top(ev.Pos).focusAt(ev.Pos)), false)
 		if hit != nil && hit.ext != nil {
 			switch {
@@ -258,6 +284,8 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	return false, false
 }
 
+// WindowDragAt reports whether a press at p would drag the window, because
+// it lands on a [Node.DragWindow] node.
 func (r *Root) WindowDragAt(p geom.Point) bool {
 	if r.tree == nil || r.hit(p) != nil || r.top(p) != r.tree {
 		return false
@@ -265,12 +293,18 @@ func (r *Root) WindowDragAt(p geom.Point) bool {
 	return r.tree.dragAt(p)
 }
 
+// Cursor returns the pointer shape for what is under the pointer.
 func (r *Root) Cursor() input.Cursor { return r.cursor }
 
+// Tree returns the tree built for the last frame, or nil before the first.
 func (r *Root) Tree() *Node { return r.tree }
 
+// ScrollOffset returns how far the scrolling node with key is scrolled, in
+// points from the top.
 func (r *Root) ScrollOffset(key string) float32 { return r.scroll[key] }
 
+// SetScrollOffset scrolls the node with key to off points from the top. The
+// offset is clamped to the content at the next layout.
 func (r *Root) SetScrollOffset(key string, off float32) { r.scroll[key] = off }
 
 func (r *Root) build() {
@@ -294,8 +328,8 @@ func (r *Root) setHover(n *Node) bool {
 	if k == r.hover {
 		return false
 	}
-	r.hover = k
-	r.hoverAt = time.Now()
+	r.hover, r.tipWaker = k, ""
+	r.hoverAt = now()
 	return true
 }
 
@@ -309,7 +343,7 @@ func (n *Node) hit(p geom.Point) *Node {
 			return h
 		}
 	}
-	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.draggable || n.ext.tooltip != "")) {
+	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDouble != nil || n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.draggable || n.ext.tooltip != "")) {
 		return n
 	}
 	return nil
@@ -389,11 +423,20 @@ func cursorOf(n *Node) input.Cursor {
 	return n.cursor
 }
 
+// Host is what a root needs from its window.
+// [github.com/0xdsqr/gesso/platform.Window] implements it.
 type Host interface {
+	// Invalidate asks for a redraw soon.
 	Invalidate()
+	// RequestFrame asks for a redraw on the next display refresh.
 	RequestFrame()
+	// SetCursor changes the pointer shape.
 	SetCursor(input.Cursor)
+	// StartDrag moves the window with the pointer, reporting whether it
+	// could.
 	StartDrag() bool
+	// TitleBarDoubleClick zooms or minimises the window, as the user's
+	// settings say.
 	TitleBarDoubleClick()
 }
 
@@ -401,12 +444,20 @@ type waker interface {
 	InvalidateAfter(d time.Duration)
 }
 
+// SetHost sets the window the root asks for redraws and frames. [Root.Dispatch]
+// sets it too.
 func (r *Root) SetHost(h Host) { r.host = h }
 
+// SetClipboard sets the clipboard text fields copy to and paste from.
 func (r *Root) SetClipboard(cb Clipboard) { r.clip = cb }
 
+// Clipboard returns the clipboard set with [Root.SetClipboard].
 func (cx *Ctx) Clipboard() Clipboard { return cx.r.clip }
 
+// Dispatch handles ev and then does what the window needs: drags or zooms it
+// for presses on [Node.DragWindow] nodes, asks for a redraw, and updates the
+// cursor. It returns whether the event was handled. Call it from the
+// window's Event callback.
 func (r *Root) Dispatch(ev input.Event, h Host) bool {
 	r.host = h
 	handled, redraw := r.Handle(ev)

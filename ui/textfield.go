@@ -26,9 +26,21 @@ const (
 	editDelete
 )
 
+// TextField holds the state of an editable text: its contents, caret,
+// selection, undo history and input method composition. Keep one per field
+// across frames, feed it keys with [TextField.Key] and pointer events with
+// [TextField.Pointer], and draw it with [TextField.Node] or
+// [TextField.AreaNode]. The widget package wraps all of this in a ready-made
+// input.
+//
+// Positions are rune indexes into the text. The zero value is an empty
+// single-line field.
 type TextField struct {
+	// Multiline lets the text hold newlines: Return inserts one, and the arrow
+	// keys move between lines.
 	Multiline bool
 
+	// NoCopy stops copy and cut, as for password fields.
 	NoCopy bool
 
 	text   []rune
@@ -75,11 +87,16 @@ type change struct {
 	after    [2]int
 }
 
+// Clipboard is how text fields reach the system clipboard. Either function
+// may be nil.
 type Clipboard struct {
+	// Get returns the clipboard's text.
 	Get func() string
+	// Set replaces the clipboard's text.
 	Set func(string)
 }
 
+// Text returns the field's contents, without any text still being composed.
 func (f *TextField) Text() string {
 	if f.markLen > 0 {
 		return string(f.text[:f.markAt]) + string(f.text[f.markAt+f.markLen:])
@@ -87,6 +104,8 @@ func (f *TextField) Text() string {
 	return string(f.text)
 }
 
+// Composing reports whether an input method is part way through composing
+// text in the field.
 func (f *TextField) Composing() bool { return f.markLen > 0 }
 
 func (f *TextField) compose(s string) {
@@ -116,6 +135,8 @@ func (f *TextField) unmark() {
 	f.rev++
 }
 
+// SetText replaces the contents with s, puts the caret at the end, and
+// clears the undo history.
 func (f *TextField) SetText(s string) {
 	f.markLen = 0
 	f.text = []rune(s)
@@ -125,31 +146,45 @@ func (f *TextField) SetText(s string) {
 	f.rev++
 }
 
+// Selection returns the selected range, start <= end. They are equal when
+// nothing is selected, and are then the caret position.
 func (f *TextField) Selection() (start, end int) {
 	return min(f.cursor, f.anchor), max(f.cursor, f.anchor)
 }
 
+// Select selects from anchor to cursor, leaving the caret at cursor. Both are
+// clamped to the text.
 func (f *TextField) Select(anchor, cursor int) {
 	f.anchor = min(max(anchor, 0), len(f.text))
 	f.cursor = min(max(cursor, 0), len(f.text))
 	f.coalesce = editNone
 }
 
+// SelectAll selects the whole text.
 func (f *TextField) SelectAll() { f.Select(0, len(f.text)) }
 
+// SelectedText returns the selected text.
 func (f *TextField) SelectedText() string {
 	lo, hi := f.Selection()
 	return string(f.text[lo:hi])
 }
 
+// CanUndo reports whether there is an edit to undo.
 func (f *TextField) CanUndo() bool { return len(f.undo) > 0 }
 
+// CanRedo reports whether there is an undone edit to redo.
 func (f *TextField) CanRedo() bool { return len(f.redo) > 0 }
 
+// Undo reverts the last edit and reports whether there was one. A run of
+// typing, or of deleting, in quick succession undoes as one step.
 func (f *TextField) Undo() bool { return f.restore(&f.undo, &f.redo, true) }
 
+// Redo reapplies the last undone edit and reports whether there was one.
 func (f *TextField) Redo() bool { return f.restore(&f.redo, &f.undo, false) }
 
+// Insert replaces the selection with s, as a paste does, and reports whether
+// the text changed. Tabs become spaces, and so do newlines in a single-line
+// field.
 func (f *TextField) Insert(s string) bool {
 	f.coalesce = editNone
 	return f.replace(editNone, []rune(f.clean(s)))
@@ -178,10 +213,10 @@ func (f *TextField) edit(kind editKind, lo, hi int, ins []rune) bool {
 	if lo == hi && len(ins) == 0 {
 		return false
 	}
-	now := time.Now()
+	t := now()
 	removed := f.text[lo:hi]
 	merged := false
-	if kind != editNone && kind == f.coalesce && now.Sub(f.editAt) <= coalesceFor && len(f.undo) > 0 {
+	if kind != editNone && kind == f.coalesce && t.Sub(f.editAt) <= coalesceFor && len(f.undo) > 0 {
 		last := &f.undo[len(f.undo)-1]
 		merged = true
 		switch {
@@ -203,7 +238,7 @@ func (f *TextField) edit(kind editKind, lo, hi int, ins []rune) bool {
 		f.undo = append(f.undo, change{at: lo, old: slices.Clone(removed), ins: slices.Clone(ins), before: [2]int{f.anchor, f.cursor}})
 	}
 	f.redo = f.redo[:0]
-	f.coalesce, f.editAt = kind, now
+	f.coalesce, f.editAt = kind, t
 	f.text = slices.Replace(f.text, lo, hi, ins...)
 	f.cursor = lo + len(ins)
 	f.anchor = f.cursor
@@ -234,6 +269,9 @@ func (f *TextField) clean(s string) string {
 	}, strings.ReplaceAll(s, "\r\n", "\n"))
 }
 
+// Key applies a KeyDown or Compose event: typing, deleting, moving and
+// selecting by character, word and line, clipboard shortcuts, and undo and
+// redo. It reports whether the event was used and whether the text changed.
 func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 	if ev.Kind == input.Compose {
 		f.compose(ev.Text)
@@ -243,6 +281,7 @@ func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 		return false, false
 	}
 	f.unmark()
+	f.sync()
 	cmd := ev.Mods&input.Command != 0
 	opt := ev.Mods&input.Option != 0
 	shift := ev.Mods&input.Shift != 0
@@ -259,7 +298,7 @@ func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 		return true, false
 	case cmd && (ev.Key == 'c' || ev.Key == 'x'):
 		lo, hi := f.Selection()
-		if f.NoCopy || lo == hi {
+		if f.NoCopy || f.mask != 0 || lo == hi {
 			return true, false
 		}
 		if cb.Set != nil {
@@ -288,7 +327,7 @@ func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 			case opt:
 				lo = f.wordLeft(f.cursor)
 			default:
-				lo = max(f.cursor-1, 0)
+				lo = f.prevChar(f.cursor)
 			}
 		}
 		return true, f.edit(editDelete, lo, hi, nil)
@@ -301,7 +340,7 @@ func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 			case opt:
 				hi = f.wordRight(f.cursor)
 			default:
-				hi = min(f.cursor+1, len(f.text))
+				hi = f.nextChar(f.cursor)
 			}
 		}
 		return true, f.edit(editDelete, lo, hi, nil)
@@ -350,7 +389,7 @@ func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoa
 		case collapse:
 			to = lo
 		default:
-			to = max(f.cursor-1, 0)
+			to = f.prevChar(f.cursor)
 		}
 	case input.KeyArrowRight:
 		switch {
@@ -361,7 +400,7 @@ func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoa
 		case collapse:
 			to = hi
 		default:
-			to = min(f.cursor+1, len(f.text))
+			to = f.nextChar(f.cursor)
 		}
 	case input.KeyArrowUp, input.KeyArrowDown:
 		dir := 1
@@ -402,6 +441,54 @@ func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoa
 	f.coalesce = editNone
 }
 
+// sync brings the caret positions and line breaks up to date with the text,
+// for events that arrive before the next frame has drawn the field.
+func (f *TextField) sync() {
+	if !f.hasCarets || f.face == nil {
+		return
+	}
+	f.prepare(f.face, f.mask)
+	if f.wrapFace != nil {
+		f.wrap(f.wrapFace, f.wrapW)
+	}
+}
+
+// prevChar and nextChar step over whole characters, so a caret never lands
+// inside an emoji sequence or between a letter and its accent.
+func (f *TextField) prevChar(i int) int {
+	i = max(i-1, 0)
+	for !text.Boundary(f.text, i) {
+		i--
+	}
+	return i
+}
+
+func (f *TextField) nextChar(i int) int {
+	i = min(i+1, len(f.text))
+	for !text.Boundary(f.text, i) {
+		i++
+	}
+	return i
+}
+
+// snapUp moves i forward to the end of the character it falls in.
+func (f *TextField) snapUp(i int) int {
+	i = min(max(i, 0), len(f.text))
+	for !text.Boundary(f.text, i) {
+		i++
+	}
+	return i
+}
+
+// snap moves i back to the start of the character it falls in.
+func (f *TextField) snap(i int) int {
+	i = min(max(i, 0), len(f.text))
+	for !text.Boundary(f.text, i) {
+		i--
+	}
+	return i
+}
+
 func (f *TextField) wordLeft(i int) int {
 	for i > 0 && !isWord(f.text[i-1]) {
 		i--
@@ -409,7 +496,7 @@ func (f *TextField) wordLeft(i int) int {
 	for i > 0 && isWord(f.text[i-1]) {
 		i--
 	}
-	return i
+	return f.snap(i)
 }
 
 func (f *TextField) wordRight(i int) int {
@@ -419,7 +506,7 @@ func (f *TextField) wordRight(i int) int {
 	for i < len(f.text) && isWord(f.text[i]) {
 		i++
 	}
-	return i
+	return f.snapUp(i)
 }
 
 func (f *TextField) wordAt(i int) (int, int) {
@@ -433,9 +520,9 @@ func (f *TextField) wordAt(i int) (int, int) {
 		for hi < n && isWord(f.text[hi]) {
 			hi++
 		}
-		return lo, hi
+		return f.snap(lo), f.snapUp(hi)
 	case i < n:
-		return i, i + 1
+		return f.snap(i), f.nextChar(f.snap(i))
 	}
 	return i, i
 }
@@ -509,7 +596,7 @@ func (f *TextField) vertical(from, dir int, goal float32, hasGoal bool) (int, fl
 		return len(f.text), goal
 	}
 	sp := f.lines[to]
-	return nearest(f.carets, sp.start, f.lineLast(to), f.carets[sp.start]+goal), goal
+	return f.snap(nearest(f.carets, sp.start, f.lineLast(to), f.carets[sp.start]+goal)), goal
 }
 
 func nearest(carets []float32, lo, hi int, x float32) int {
@@ -533,7 +620,7 @@ func (f *TextField) indexAt(p geom.Point) int {
 		return f.cursor
 	}
 	if !f.Multiline {
-		return nearest(f.carets, 0, len(f.text), p.X-f.rect.X+f.scrollX)
+		return f.snap(nearest(f.carets, 0, len(f.text), p.X-f.rect.X+f.scrollX))
 	}
 	if len(f.lines) == 0 || f.lineH <= 0 {
 		return 0
@@ -543,10 +630,14 @@ func (f *TextField) indexAt(p geom.Point) int {
 		return 0
 	}
 	sp := f.lines[l]
-	return nearest(f.carets, sp.start, f.lineLast(l), p.X-f.rect.X+f.carets[sp.start])
+	return f.snap(nearest(f.carets, sp.start, f.lineLast(l), p.X-f.rect.X+f.carets[sp.start]))
 }
 
+// Pointer applies a press, drag or release: a click places the caret, a drag
+// selects, a double click selects a word, a triple click a line, and Shift
+// extends the selection. It reports whether the field needs redrawing.
 func (f *TextField) Pointer(ev input.Event) bool {
+	f.sync()
 	switch ev.Kind {
 	case input.MouseDown:
 		i := f.indexAt(ev.Pos)
@@ -587,13 +678,22 @@ func (f *TextField) Pointer(ev input.Event) bool {
 	return false
 }
 
-func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' }
+func isWord(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.M, r) || r == '_'
+}
 
+// TextFieldStyle is how a text field is drawn.
 type TextFieldStyle struct {
-	Face                     *text.Face
+	// Face is the font the text is drawn in.
+	Face *text.Face
+	// Text, Placeholder and Caret are the colours of the text, the placeholder
+	// shown when the field is empty, and the caret.
 	Text, Placeholder, Caret gfx.Color
-	Selection                gfx.Color
-	Mask                     rune
+	// Selection is the background of selected text.
+	Selection gfx.Color
+	// Mask, when not zero, is drawn in place of every character, as for
+	// passwords. Masked text cannot be copied or cut.
+	Mask rune
 }
 
 func (f *TextField) prepare(face *text.Face, mask rune) {
@@ -623,6 +723,9 @@ func (f *TextField) version(st TextFieldStyle, placeholder string, focused bool)
 	return MixString(h, placeholder)
 }
 
+// Node returns a single-line drawing of the field that scrolls sideways to
+// keep the caret in view. The caret and selection show only when focused.
+// Size the node yourself; the text is centred vertically in it.
 func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *Node {
 	f.prepare(st.Face, st.Mask)
 	m := st.Face.Metrics()
@@ -687,28 +790,46 @@ func (f *TextField) wrap(face *text.Face, width float32) {
 }
 
 func wrapArea(txt []rune, carets []float32, width float32, out []span) []span {
-	start, lastSpace := 0, -1
+	start, lastSpace, soft := 0, -1, false
 	for i, r := range txt {
 		if r == '\n' {
 			out = append(out, span{start, i})
-			start, lastSpace = i+1, -1
+			start, lastSpace, soft = i+1, -1, false
 			continue
 		}
 		if carets[i+1]-carets[start] > width && i > start {
 			brk := i
 			if lastSpace >= start {
 				brk = lastSpace + 1
+			} else {
+				// Break between characters, never inside one; a character
+				// wider than the line gets a line to itself.
+				for brk > start && !text.Boundary(txt, brk) {
+					brk--
+				}
+				if brk == start {
+					brk = start + 1
+					for !text.Boundary(txt, brk) {
+						brk++
+					}
+				}
 			}
 			out = append(out, span{start, brk})
-			start, lastSpace = brk, -1
+			start, lastSpace, soft = brk, -1, true
 		}
 		if r == ' ' {
 			lastSpace = i
 		}
 	}
+	if soft && start == len(txt) {
+		return out
+	}
 	return append(out, span{start, len(txt)})
 }
 
+// AreaNode returns a multi-line drawing of the field that wraps at spaces
+// and grows to fit its lines, never shorter than minLines. A width of zero
+// or less takes the width from layout.
 func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool, width, lineHeight float32, minLines int) *Node {
 	f.lineH = lineHeight
 	ver := MixFloat(Mix(f.version(st, placeholder, focused), uint64(minLines)), lineHeight)
@@ -782,6 +903,8 @@ func (n *Node) field() *TextField {
 	return nil
 }
 
+// TextInput reports whether a text field has focus, and where its caret is.
+// Pass it as the window's TextInput callback so input methods work.
 func (r *Root) TextInput() (active bool, caret geom.Rect) {
 	if r.focus == "" || r.tree == nil {
 		return false, geom.Rect{}

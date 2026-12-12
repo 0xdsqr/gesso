@@ -6,17 +6,31 @@ import (
 	"github.com/0xdsqr/gesso/input"
 )
 
+// Focused reports whether the node with key has keyboard focus.
 func (cx *Ctx) Focused(key string) bool { return key != "" && cx.r.focus == key }
 
+// FocusVisible reports whether the node with key has focus that came from
+// the keyboard, so a focus ring should show.
 func (cx *Ctx) FocusVisible(key string) bool { return cx.Focused(key) && cx.r.focusVisible }
 
+// Focus gives keyboard focus to the node with key, shows its focus ring, and
+// scrolls it into view.
 func (r *Root) Focus(key string) { r.setFocus(key, true) }
 
+// Blur removes keyboard focus.
 func (r *Root) Blur() { r.setFocus("", false) }
 
+// FocusedKey returns the key of the focused node, or "".
 func (r *Root) FocusedKey() string { return r.focus }
 
 func (r *Root) setFocus(key string, visible bool) bool {
+	if r.focus != key && r.focus != "" {
+		if n := r.find(r.focus); n != nil {
+			if f := n.field(); f != nil {
+				f.unmark()
+			}
+		}
+	}
 	changed := r.focus != key || r.focusVisible != visible
 	r.focus, r.focusVisible = key, visible && key != ""
 	if changed && key != "" && visible {
