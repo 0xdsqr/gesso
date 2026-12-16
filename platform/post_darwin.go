@@ -4,7 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/ebitengine/purego/objc"
+	"github.com/0xdsqr/gesso/internal/objc"
 )
 
 var posted struct {
@@ -39,7 +39,7 @@ func wakeMain() {
 
 func startPosting(delegate objc.ID) {
 	posted.perform = sel("performSelectorOnMainThread:withObject:waitUntilDone:")
-	posted.drain = sel("stDrain")
+	posted.drain = sel("gessoDrain")
 	posted.target.Store(uintptr(delegate))
 	posted.mu.Lock()
 	pending := posted.pending
@@ -67,5 +67,5 @@ func OpenURL(url string) bool {
 		return false
 	}
 	ws := class("NSWorkspace").Send(sel("sharedWorkspace"))
-	return objc.Send[bool](ws, sel("openURL:"), u)
+	return ws.Bool(sel("openURL:"), u)
 }

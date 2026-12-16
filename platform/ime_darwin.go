@@ -3,14 +3,9 @@ package platform
 import (
 	"math"
 
-	"github.com/ebitengine/purego/objc"
-
 	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/internal/objc"
 )
-
-type nsRange struct {
-	Loc, Len uint
-}
 
 const nsNotFound = uint(math.MaxInt64)
 
@@ -42,7 +37,7 @@ func (w *Window) keyDown(self, ev objc.ID) {
 	}
 	if !w.textActive() && w.ime.marked == "" {
 		if !w.dispatch(ev, keyEvent(ev)) {
-			self.SendSuper(sel("keyDown:"), ev)
+			self.SendSuper(class("NSView"), sel("keyDown:"), ev)
 		}
 		return
 	}
@@ -58,7 +53,7 @@ func nsText(s objc.ID) string {
 	if s == 0 {
 		return ""
 	}
-	if objc.Send[bool](s, sel("isKindOfClass:"), class("NSAttributedString")) {
+	if s.Bool(sel("isKindOfClass:"), class("NSAttributedString")) {
 		s = s.Send(sel("string"))
 	}
 	return goString(s)
@@ -126,76 +121,80 @@ func (w *Window) command() {
 	}
 }
 
-func (w *Window) caretScreenRect() nsRect {
+func (w *Window) caretScreenRect() objc.Rect {
 	if w.opts.TextInput == nil {
-		return nsRect{}
+		return objc.Rect{}
 	}
 	_, caret := w.opts.TextInput()
-	b := objc.Send[nsRect](w.view, sel("bounds"))
-	r := nsRect{
-		Origin: nsPoint{X: float64(caret.X), Y: b.Size.H - float64(caret.Y+caret.H)},
-		Size:   nsSize{W: max(float64(caret.W), 1), H: float64(caret.H)},
+	b := w.view.Rect(sel("bounds"))
+	r := objc.Rect{
+		X: float64(caret.X), Y: b.H - float64(caret.Y+caret.H),
+		W: max(float64(caret.W), 1), H: float64(caret.H),
 	}
-	r = objc.Send[nsRect](w.view, sel("convertRect:toView:"), r, objc.ID(0))
-	return objc.Send[nsRect](w.ns, sel("convertRectToScreen:"), r)
+	r = w.view.Rect(sel("convertRect:toView:"), r, objc.ID(0))
+	return w.ns.Rect(sel("convertRectToScreen:"), r)
 }
 
-func imeMethods() []objc.MethodDef {
-	view := func(self objc.ID) *Window { return app.byView[self] }
-	return []objc.MethodDef{
-		{Cmd: sel("keyDown:"), Fn: func(self objc.ID, _ objc.SEL, ev objc.ID) {
-			if w := view(self); w != nil {
+func imeMethods() []objc.Method {
+	// onText runs fn with the method's first argument, some text.
+	onText := func(name string, sig objc.Signature, fn func(w *Window, s string)) objc.Method {
+		return objc.Method{Name: name, Sig: sig, Fn: func(self objc.ID, m *objc.Msg) {
+			if w := app.byView[self]; w != nil {
+				fn(w, nsText(m.ID()))
+			}
+		}}
+	}
+	return []objc.Method{
+		{Name: "keyDown:", Sig: objc.VoidID, Fn: func(self objc.ID, m *objc.Msg) {
+			ev := m.ID()
+			if w := app.byView[self]; w != nil {
 				w.keyDown(self, ev)
 				return
 			}
-			self.SendSuper(sel("keyDown:"), ev)
+			self.SendSuper(class("NSView"), sel("keyDown:"), ev)
 		}},
-		{Cmd: sel("insertText:replacementRange:"), Fn: func(self objc.ID, _ objc.SEL, s objc.ID, _ nsRange) {
-			if w := view(self); w != nil {
-				w.insertText(nsText(s))
-			}
-		}},
-		{Cmd: sel("insertText:"), Fn: func(self objc.ID, _ objc.SEL, s objc.ID) {
-			if w := view(self); w != nil {
-				w.insertText(nsText(s))
-			}
-		}},
-		{Cmd: sel("doCommandBySelector:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.SEL) {
-			if w := view(self); w != nil {
+		onText("insertText:replacementRange:", objc.VoidIDRange, (*Window).insertText),
+		onText("insertText:", objc.VoidID, (*Window).insertText),
+		onText("setMarkedText:selectedRange:replacementRange:", objc.VoidIDRangeRange, (*Window).setMarked),
+		{Name: "doCommandBySelector:", Sig: objc.VoidSEL, Fn: func(self objc.ID, _ *objc.Msg) {
+			if w := app.byView[self]; w != nil {
 				w.command()
 			}
 		}},
-		{Cmd: sel("setMarkedText:selectedRange:replacementRange:"), Fn: func(self objc.ID, _ objc.SEL, s objc.ID, _ nsRange, _ nsRange) {
-			if w := view(self); w != nil {
-				w.setMarked(nsText(s))
-			}
-		}},
-		{Cmd: sel("unmarkText"), Fn: func(self objc.ID, _ objc.SEL) {
-			if w := view(self); w != nil && w.ime.marked != "" {
+		{Name: "unmarkText", Sig: objc.Void, Fn: func(self objc.ID, _ *objc.Msg) {
+			if w := app.byView[self]; w != nil && w.ime.marked != "" {
 				w.insertText(w.ime.marked)
 			}
 		}},
-		{Cmd: sel("hasMarkedText"), Fn: func(self objc.ID, _ objc.SEL) bool {
-			w := view(self)
-			return w != nil && w.ime.marked != ""
+		{Name: "hasMarkedText", Sig: objc.Bool, Fn: func(self objc.ID, m *objc.Msg) {
+			w := app.byView[self]
+			m.ReturnBool(w != nil && w.ime.marked != "")
 		}},
-		{Cmd: sel("markedRange"), Fn: func(self objc.ID, _ objc.SEL) nsRange {
-			if w := view(self); w != nil && w.ime.marked != "" {
-				return nsRange{Loc: 0, Len: utf16Len(w.ime.marked)}
+		{Name: "markedRange", Sig: objc.RangeNone, Fn: func(self objc.ID, m *objc.Msg) {
+			r := objc.Range{Location: nsNotFound}
+			if w := app.byView[self]; w != nil && w.ime.marked != "" {
+				r = objc.Range{Location: 0, Length: utf16Len(w.ime.marked)}
 			}
-			return nsRange{Loc: nsNotFound}
+			m.ReturnRange(r)
 		}},
-		{Cmd: sel("selectedRange"), Fn: func(objc.ID, objc.SEL) nsRange { return nsRange{Loc: 0} }},
-		{Cmd: sel("validAttributesForMarkedText"), Fn: func(objc.ID, objc.SEL) objc.ID {
-			return class("NSArray").Send(sel("array"))
+		{Name: "selectedRange", Sig: objc.RangeNone, Fn: func(_ objc.ID, m *objc.Msg) {
+			m.ReturnRange(objc.Range{})
 		}},
-		{Cmd: sel("attributedSubstringForProposedRange:actualRange:"), Fn: func(objc.ID, objc.SEL, nsRange, *nsRange) objc.ID { return 0 }},
-		{Cmd: sel("characterIndexForPoint:"), Fn: func(objc.ID, objc.SEL, nsPoint) uint { return nsNotFound }},
-		{Cmd: sel("firstRectForCharacterRange:actualRange:"), Fn: func(self objc.ID, _ objc.SEL, _ nsRange, _ *nsRange) nsRect {
-			if w := view(self); w != nil {
-				return w.caretScreenRect()
+		{Name: "validAttributesForMarkedText", Sig: objc.IDNone, Fn: func(_ objc.ID, m *objc.Msg) {
+			m.ReturnID(class("NSArray").Send(sel("array")))
+		}},
+		{Name: "attributedSubstringForProposedRange:actualRange:", Sig: objc.IDRangePointer, Fn: func(_ objc.ID, m *objc.Msg) {
+			m.ReturnID(0)
+		}},
+		{Name: "characterIndexForPoint:", Sig: objc.UintPoint, Fn: func(_ objc.ID, m *objc.Msg) {
+			m.ReturnUint(nsNotFound)
+		}},
+		{Name: "firstRectForCharacterRange:actualRange:", Sig: objc.RectRangePointer, Fn: func(self objc.ID, m *objc.Msg) {
+			var r objc.Rect
+			if w := app.byView[self]; w != nil {
+				r = w.caretScreenRect()
 			}
-			return nsRect{}
+			m.ReturnRect(r)
 		}},
 	}
 }

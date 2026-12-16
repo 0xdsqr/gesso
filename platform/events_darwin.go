@@ -4,10 +4,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/ebitengine/purego/objc"
-
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/internal/objc"
 )
 
 const (
@@ -69,17 +68,17 @@ func nsModifierMask(m input.Modifiers) uint {
 }
 
 func viewPoint(view, ev objc.ID) geom.Point {
-	p := objc.Send[nsPoint](ev, sel("locationInWindow"))
-	p = objc.Send[nsPoint](view, sel("convertPoint:fromView:"), p, objc.ID(0))
-	b := objc.Send[nsRect](view, sel("bounds"))
-	return geom.Point{X: float32(p.X), Y: float32(b.Size.H - p.Y)}
+	p := ev.Point(sel("locationInWindow"))
+	p = view.Point(sel("convertPoint:fromView:"), p, objc.ID(0))
+	b := view.Rect(sel("bounds"))
+	return geom.Point{X: float32(p.X), Y: float32(b.H - p.Y)}
 }
 
 func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
-	p := objc.Send[nsPoint](info, sel("draggingLocation"))
-	p = objc.Send[nsPoint](view, sel("convertPoint:fromView:"), p, objc.ID(0))
-	b := objc.Send[nsRect](view, sel("bounds"))
-	e := input.Event{Kind: kind, Pos: geom.Point{X: float32(p.X), Y: float32(b.Size.H - p.Y)}}
+	p := info.Point(sel("draggingLocation"))
+	p = view.Point(sel("convertPoint:fromView:"), p, objc.ID(0))
+	b := view.Rect(sel("bounds"))
+	e := input.Event{Kind: kind, Pos: geom.Point{X: float32(p.X), Y: float32(b.H - p.Y)}}
 	e.Own = info.Send(sel("draggingSource")) == view
 	if kind == input.DragLeave {
 		return e
@@ -90,7 +89,7 @@ func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
 	urls := pb.Send(sel("readObjectsForClasses:options:"),
 		class("NSArray").Send(sel("arrayWithObject:"), class("NSURL")), opts)
 	if urls != 0 {
-		n := objc.Send[uint](urls, sel("count"))
+		n := urls.Uint(sel("count"))
 		for i := range n {
 			e.Paths = append(e.Paths, goString(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))))
 		}
@@ -104,7 +103,7 @@ func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
 }
 
 func modifiers(ev objc.ID) input.Modifiers {
-	f := objc.Send[uint](ev, sel("modifierFlags"))
+	f := ev.Uint(sel("modifierFlags"))
 	var m input.Modifiers
 	if f&nsModShift != 0 {
 		m |= input.Shift
@@ -124,15 +123,15 @@ func modifiers(ev objc.ID) input.Modifiers {
 func mouseEvent(view, ev objc.ID, kind input.Kind, b input.Button) input.Event {
 	e := input.Event{Kind: kind, Pos: viewPoint(view, ev), Button: b, Mods: modifiers(ev)}
 	if kind != input.MouseMove {
-		e.Clicks = int(objc.Send[int](ev, sel("clickCount")))
+		e.Clicks = int(ev.Int(sel("clickCount")))
 	}
 	return e
 }
 
 func scrollEvent(view, ev objc.ID) input.Event {
-	dx := objc.Send[float64](ev, sel("scrollingDeltaX"))
-	dy := objc.Send[float64](ev, sel("scrollingDeltaY"))
-	precise := objc.Send[bool](ev, sel("hasPreciseScrollingDeltas"))
+	dx := ev.Float(sel("scrollingDeltaX"))
+	dy := ev.Float(sel("scrollingDeltaY"))
+	precise := ev.Bool(sel("hasPreciseScrollingDeltas"))
 	if !precise {
 		dx, dy = dx*lineScroll, dy*lineScroll
 	}
@@ -142,9 +141,9 @@ func scrollEvent(view, ev objc.ID) input.Event {
 		Delta:   geom.Point{X: float32(dx), Y: float32(dy)},
 		Mods:    modifiers(ev),
 		Precise: precise,
-		Phase:   phase(objc.Send[uint](ev, sel("phase"))),
+		Phase:   phase(ev.Uint(sel("phase"))),
 	}
-	if m := objc.Send[uint](ev, sel("momentumPhase")); m != 0 {
+	if m := ev.Uint(sel("momentumPhase")); m != 0 {
 		e.Momentum, e.Phase = true, phase(m)
 	}
 	return e
@@ -166,13 +165,13 @@ func gestureEvent(view, ev objc.ID, kind input.Kind) input.Event {
 	e := input.Event{Kind: kind, Pos: viewPoint(view, ev), Mods: modifiers(ev), Precise: true}
 	switch kind {
 	case input.Magnify:
-		e.Delta.X = float32(objc.Send[float64](ev, sel("magnification")))
-		e.Phase = phase(objc.Send[uint](ev, sel("phase")))
+		e.Delta.X = float32(ev.Float(sel("magnification")))
+		e.Phase = phase(ev.Uint(sel("phase")))
 	case input.Rotate:
-		e.Delta.X = objc.Send[float32](ev, sel("rotation"))
-		e.Phase = phase(objc.Send[uint](ev, sel("phase")))
+		e.Delta.X = ev.Float32(sel("rotation"))
+		e.Phase = phase(ev.Uint(sel("phase")))
 	case input.Swipe:
-		e.Delta = geom.Point{X: float32(objc.Send[float64](ev, sel("deltaX"))), Y: float32(objc.Send[float64](ev, sel("deltaY")))}
+		e.Delta = geom.Point{X: float32(ev.Float(sel("deltaX"))), Y: float32(ev.Float(sel("deltaY")))}
 	}
 	return e
 }
@@ -181,12 +180,12 @@ func keyEvent(ev objc.ID) input.Event {
 	e := input.Event{
 		Kind:   input.KeyDown,
 		Mods:   modifiers(ev),
-		Repeat: objc.Send[bool](ev, sel("isARepeat")),
+		Repeat: ev.Bool(sel("isARepeat")),
 	}
 	if e.Mods&(input.Command|input.Control) == 0 {
 		e.Text = printable(goString(ev.Send(sel("characters"))))
 	}
-	if k, ok := namedKeys[objc.Send[uint16](ev, sel("keyCode"))]; ok {
+	if k, ok := namedKeys[uint16(ev.Uint(sel("keyCode")))]; ok {
 		e.Key = k
 		if k != input.KeySpace {
 			e.Text = ""

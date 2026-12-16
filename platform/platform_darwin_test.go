@@ -2,10 +2,9 @@ package platform
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"testing"
-
-	"github.com/ebitengine/purego/objc"
 )
 
 // Only the name check is tested: the Secret functions run the real keychain.
@@ -31,6 +30,9 @@ func frameworks(t *testing.T) {
 // stringWithUTF8String: returns for invalid UTF-8.
 func TestNSStringTakesAnything(t *testing.T) {
 	frameworks(t)
+	// A pool belongs to the thread that made it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	pool := class("NSAutoreleasePool").Send(sel("alloc")).Send(sel("init"))
 	defer pool.Send(sel("drain"))
 	for _, c := range []struct{ in, want string }{
@@ -50,7 +52,7 @@ func TestNSStringTakesAnything(t *testing.T) {
 		if got := goString(ns); got != c.want {
 			t.Errorf("nsString(%q) holds %q, want %q", c.in, got, c.want)
 		}
-		if n, want := objc.Send[uint](ns, sel("length")), utf16Len(c.want); n != want {
+		if n, want := ns.Uint(sel("length")), utf16Len(c.want); n != want {
 			t.Errorf("nsString(%q) has length %d, want %d", c.in, n, want)
 		}
 	}

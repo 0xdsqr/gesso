@@ -7,11 +7,10 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ebitengine/purego/objc"
-
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/internal/objc"
 	"github.com/0xdsqr/gesso/perf"
 )
 
@@ -65,12 +64,12 @@ func Run(opts Options) error {
 	pool := class("NSAutoreleasePool").Send(sel("alloc")).Send(sel("init"))
 	app.nsApp = class("NSApplication").Send(sel("sharedApplication"))
 	app.nsApp.Send(sel("setActivationPolicy:"), nsActivationPolicyRegular)
-	app.delegate = class("STAppDelegate").Send(sel("alloc")).Send(sel("init"))
+	app.delegate = class("GessoAppDelegate").Send(sel("alloc")).Send(sel("init"))
 	app.nsApp.Send(sel("setDelegate:"), app.delegate)
 	app.nsApp.Send(sel("setMainMenu:"), buildMenu(opts))
 	startPosting(app.delegate)
 	class("NSDistributedNotificationCenter").Send(sel("defaultCenter")).Send(sel("addObserver:selector:name:object:"),
-		app.delegate, sel("stAppearance:"), nsString("AppleInterfaceThemeChangedNotification"), objc.ID(0))
+		app.delegate, sel("gessoAppearance:"), nsString("AppleInterfaceThemeChangedNotification"), objc.ID(0))
 	pool.Send(sel("drain"))
 
 	app.nsApp.Send(sel("run"))
@@ -87,7 +86,7 @@ func Quit() {
 
 	ev := class("NSEvent").Send(
 		sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
-		uint(nsEventTypeApplicationDefine), nsPoint{}, uint(0), float64(0), 0, objc.ID(0), int16(0), 0, 0)
+		uint(nsEventTypeApplicationDefine), objc.Point{}, uint(0), float64(0), 0, objc.ID(0), int16(0), 0, 0)
 	app.nsApp.Send(sel("postEvent:atStart:"), ev, true)
 }
 
@@ -95,8 +94,8 @@ func Quit() {
 // request to quit.
 func quitEventPending() bool {
 	ev := class("NSAppleEventManager").Send(sel("sharedAppleEventManager")).Send(sel("currentAppleEvent"))
-	return ev != 0 && objc.Send[uint32](ev, sel("eventClass")) == fourCC("aevt") &&
-		objc.Send[uint32](ev, sel("eventID")) == fourCC("quit")
+	return ev != 0 && uint32(ev.Uint(sel("eventClass"))) == fourCC("aevt") &&
+		uint32(ev.Uint(sel("eventID"))) == fourCC("quit")
 }
 
 // fourCC returns the four-character code s, as Apple events use.
@@ -117,7 +116,7 @@ func OpenWindow(o WindowOptions) *Window {
 	}
 	ns := class("NSWindow").Send(sel("alloc")).Send(
 		sel("initWithContentRect:styleMask:backing:defer:"),
-		nsRect{Size: nsSize{W: float64(o.Width), H: float64(o.Height)}},
+		objc.Rect{W: float64(o.Width), H: float64(o.Height)},
 		style, uint(nsBackingStoreBuffered), false)
 	ns.Send(sel("setReleasedWhenClosed:"), false)
 	ns.Send(sel("setTitle:"), nsString(o.Title))
@@ -133,19 +132,19 @@ func OpenWindow(o WindowOptions) *Window {
 		ns.Send(sel("setTitlebarSeparatorStyle:"), nsTitlebarSeparatorNone)
 	}
 	if o.MinWidth > 0 || o.MinHeight > 0 {
-		ns.Send(sel("setContentMinSize:"), nsSize{W: float64(o.MinWidth), H: float64(o.MinHeight)})
+		ns.Send(sel("setContentMinSize:"), objc.Size{W: float64(o.MinWidth), H: float64(o.MinHeight)})
 	}
 	ns.Send(sel("setBackgroundColor:"), nsColor(o.Background))
 	ns.Send(sel("setDelegate:"), app.delegate)
 
-	v := class("STView").Send(sel("alloc")).Send(sel("init"))
+	v := class("GessoView").Send(sel("alloc")).Send(sel("init"))
 	v.Send(sel("setWantsLayer:"), true)
 	v.Send(sel("setLayerContentsRedrawPolicy:"), nsRedrawDuringViewResize)
 	ns.Send(sel("setContentView:"), v)
 	v.Send(sel("release"))
 	ns.Send(sel("makeFirstResponder:"), v)
 	area := class("NSTrackingArea").Send(sel("alloc")).Send(
-		sel("initWithRect:options:owner:userInfo:"), nsRect{},
+		sel("initWithRect:options:owner:userInfo:"), objc.Rect{},
 		uint(nsTrackingMouseEnteredAndExited|nsTrackingMouseMoved|nsTrackingCursorUpdate|
 			nsTrackingActiveInKeyWindow|nsTrackingInVisibleRect),
 		v, objc.ID(0))
@@ -187,9 +186,9 @@ func (w *Window) RequestFrame() {
 		return
 	}
 	w.wantFrame = true
-	if w.link == 0 && objc.Send[bool](w.view, sel("respondsToSelector:"), sel("displayLinkWithTarget:selector:")) {
+	if w.link == 0 && w.view.Bool(sel("respondsToSelector:"), sel("displayLinkWithTarget:selector:")) {
 
-		w.link = w.view.Send(sel("displayLinkWithTarget:selector:"), w.view, sel("stTick:"))
+		w.link = w.view.Send(sel("displayLinkWithTarget:selector:"), w.view, sel("gessoTick:"))
 		w.link.Send(sel("retain"))
 		w.link.Send(sel("addToRunLoop:forMode:"), class("NSRunLoop").Send(sel("mainRunLoop")), runLoopCommonModes)
 	}
@@ -197,7 +196,7 @@ func (w *Window) RequestFrame() {
 		w.link.Send(sel("setPaused:"), false)
 		return
 	}
-	w.view.Send(sel("performSelector:withObject:afterDelay:"), sel("stTick:"), objc.ID(0), 1.0/60)
+	w.view.Send(sel("performSelector:withObject:afterDelay:"), sel("gessoTick:"), objc.ID(0), 1.0/60)
 }
 
 // SetCursor changes the pointer shape over the window.
@@ -213,7 +212,7 @@ func (w *Window) SetCursor(c input.Cursor) {
 // Call it while handling a left MouseDown; at any other time it returns false
 // and does nothing.
 func (w *Window) StartDrag() bool {
-	if !w.open || w.event == 0 || objc.Send[uint](w.event, sel("type")) != nsEventTypeLeftMouseDown {
+	if !w.open || w.event == 0 || w.event.Uint(sel("type")) != nsEventTypeLeftMouseDown {
 		return false
 	}
 	w.ns.Send(sel("performWindowDragWithEvent:"), w.event)
@@ -319,16 +318,16 @@ func (w *Window) tick() {
 }
 
 func (w *Window) present() {
-	bounds := objc.Send[nsRect](w.view, sel("bounds"))
-	scale := objc.Send[float64](w.ns, sel("backingScaleFactor"))
-	pw := int(math.Round(bounds.Size.W * scale))
-	ph := int(math.Round(bounds.Size.H * scale))
+	bounds := w.view.Rect(sel("bounds"))
+	scale := w.ns.Float(sel("backingScaleFactor"))
+	pw := int(math.Round(bounds.W * scale))
+	ph := int(math.Round(bounds.H * scale))
 	if pw <= 0 || ph <= 0 || w.opts.Draw == nil {
 		return
 	}
 	c := w.canvas
 	c.Resize(pw, ph, float32(scale))
-	c.Damage = geom.Rect{W: float32(bounds.Size.W), H: float32(bounds.Size.H)}
+	c.Damage = geom.Rect{W: float32(bounds.W), H: float32(bounds.H)}
 	w.opts.Draw(c)
 	if c.Damage.Empty() && w.firstDone {
 		return
@@ -338,12 +337,12 @@ func (w *Window) present() {
 	layer := w.view.Send(sel("layer"))
 	layer.Send(sel("setContentsScale:"), scale)
 	layer.Send(sel("setContents:"), objc.ID(img))
-	cgImageRelease(img)
+	cgImageRelease.Call(img)
 
 	if !w.firstDone {
 		w.firstDone = true
 
-		w.view.Send(sel("performSelector:withObject:afterDelay:"), sel("stFirstFrame"), objc.ID(0), 0.0)
+		w.view.Send(sel("performSelector:withObject:afterDelay:"), sel("gessoFirstFrame"), objc.ID(0), 0.0)
 	}
 }
 
@@ -360,23 +359,53 @@ func dragOp(view, info objc.ID, kind input.Kind) uint {
 	return 0
 }
 
-func onView(fn func(w *Window, ev objc.ID)) func(objc.ID, objc.SEL, objc.ID) {
-	return func(self objc.ID, _ objc.SEL, ev objc.ID) {
+// onView returns a method of the view, taking an object, that runs fn with
+// the view's window.
+func onView(name string, fn func(w *Window, ev objc.ID)) objc.Method {
+	return objc.Method{Name: name, Sig: objc.VoidID, Fn: func(self objc.ID, m *objc.Msg) {
 		if w := app.byView[self]; w != nil {
-			fn(w, ev)
+			fn(w, m.ID())
 		}
-	}
+	}}
 }
 
+// onMouse returns a mouse event method of the view.
+func onMouse(name string, kind input.Kind, b input.Button) objc.Method {
+	return onView(name, func(w *Window, ev objc.ID) {
+		if kind == input.MouseDown {
+			w.commitMarked()
+		}
+		w.dispatch(ev, mouseEvent(w.view, ev, kind, b))
+	})
+}
+
+// onGesture returns a trackpad gesture method of the view.
+func onGesture(name string, kind input.Kind) objc.Method {
+	return onView(name, func(w *Window, ev objc.ID) {
+		w.dispatch(ev, gestureEvent(w.view, ev, kind))
+	})
+}
+
+// onDrag returns a method of the view that answers a drag over it with the
+// operation a drop would do.
+func onDrag(name string, kind input.Kind) objc.Method {
+	return objc.Method{Name: name, Sig: objc.UintID, Fn: func(self objc.ID, m *objc.Msg) {
+		m.ReturnUint(dragOp(self, m.ID(), kind))
+	}}
+}
+
+// yes is a method that returns true.
+func yes(_ objc.ID, m *objc.Msg) { m.ReturnBool(true) }
+
 func registerClasses() error {
-	_, err := objc.RegisterClass("STAppDelegate", objc.GetClass("NSObject"), nil, nil, []objc.MethodDef{
-		{Cmd: sel("applicationDidFinishLaunching:"), Fn: func(objc.ID, objc.SEL, objc.ID) {
+	_, err := objc.NewClass("GessoAppDelegate", class("NSObject"), nil, []objc.Method{
+		{Name: "applicationDidFinishLaunching:", Sig: objc.VoidID, Fn: func(objc.ID, *objc.Msg) {
 			perf.Record("platform:launched")
 			if app.opts.Ready != nil {
 				app.opts.Ready()
 			}
 		}},
-		{Cmd: sel("applicationShouldTerminate:"), Fn: func(objc.ID, objc.SEL, objc.ID) uint {
+		{Name: "applicationShouldTerminate:", Sig: objc.UintID, Fn: func(_ objc.ID, m *objc.Msg) {
 			Quit()
 			// A quit Apple event, which the Dock, scripts and logging out
 			// or restarting send, waits for an answer, and cancelling would
@@ -384,25 +413,26 @@ func registerClasses() error {
 			// only on a later turn of the run loop, which Quit has stopped,
 			// so Run still returns. Quitting from the menu has nobody
 			// waiting, and agreeing there would exit at once.
+			answer := uint(nsTerminateCancel)
 			if quitEventPending() {
-				return nsTerminateNow
+				answer = nsTerminateNow
 			}
-			return nsTerminateCancel
+			m.ReturnUint(answer)
 		}},
-		{Cmd: sel("windowWillClose:"), Fn: func(_ objc.ID, _ objc.SEL, note objc.ID) {
-			if w := app.byWindow[note.Send(sel("object"))]; w != nil {
+		{Name: "windowWillClose:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
+			if w := app.byWindow[m.ID().Send(sel("object"))]; w != nil {
 				w.closed()
 			}
 		}},
-		{Cmd: sel("stDrain"), Fn: func(objc.ID, objc.SEL) { drainPosted() }},
-		{Cmd: sel("stColor:"), Fn: func(_ objc.ID, _ objc.SEL, sender objc.ID) { colorFromPanel(sender) }},
-		{Cmd: sel("stAppearance:"), Fn: func(objc.ID, objc.SEL, objc.ID) {
+		{Name: "gessoDrain", Sig: objc.Void, Fn: func(objc.ID, *objc.Msg) { drainPosted() }},
+		{Name: "gessoColor:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) { colorFromPanel(m.ID()) }},
+		{Name: "gessoAppearance:", Sig: objc.VoidID, Fn: func(objc.ID, *objc.Msg) {
 			if app.opts.AppearanceChanged != nil {
 				app.opts.AppearanceChanged()
 			}
 		}},
-		{Cmd: sel("stCommand:"), Fn: func(_ objc.ID, _ objc.SEL, item objc.ID) {
-			i := objc.Send[int](item, sel("tag"))
+		{Name: "gessoCommand:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
+			i := m.ID().Int(sel("tag"))
 			if i >= 0 && i < len(app.opts.Commands) && app.opts.Commands[i].Run != nil {
 				app.opts.Commands[i].Run()
 			}
@@ -411,79 +441,56 @@ func registerClasses() error {
 	if err != nil {
 		return fmt.Errorf("platform: register app delegate: %w", err)
 	}
-	_, err = objc.RegisterClass("STView", objc.GetClass("NSView"), []*objc.Protocol{objc.GetProtocol("NSTextInputClient"), objc.GetProtocol("NSDraggingSource")}, nil, append([]objc.MethodDef{
-		{Cmd: sel("wantsUpdateLayer"), Fn: func(objc.ID, objc.SEL) bool { return true }},
-		{Cmd: sel("isOpaque"), Fn: func(objc.ID, objc.SEL) bool { return true }},
-		{Cmd: sel("acceptsFirstResponder"), Fn: func(objc.ID, objc.SEL) bool { return true }},
-		{Cmd: sel("updateLayer"), Fn: func(self objc.ID, _ objc.SEL) {
+	methods := []objc.Method{
+		{Name: "wantsUpdateLayer", Sig: objc.Bool, Fn: yes},
+		{Name: "isOpaque", Sig: objc.Bool, Fn: yes},
+		{Name: "acceptsFirstResponder", Sig: objc.Bool, Fn: yes},
+		{Name: "updateLayer", Sig: objc.Void, Fn: func(self objc.ID, _ *objc.Msg) {
 			if w := app.byView[self]; w != nil {
 				w.present()
 			}
 		}},
-		{Cmd: sel("viewDidChangeBackingProperties"), Fn: func(self objc.ID, _ objc.SEL) {
+		{Name: "viewDidChangeBackingProperties", Sig: objc.Void, Fn: func(self objc.ID, _ *objc.Msg) {
 			self.Send(sel("setNeedsDisplay:"), true)
 		}},
-		{Cmd: sel("stTick:"), Fn: onView(func(w *Window, _ objc.ID) { w.tick() })},
-		{Cmd: sel("stFirstFrame"), Fn: func(self objc.ID, _ objc.SEL) {
+		onView("gessoTick:", func(w *Window, _ objc.ID) { w.tick() }),
+		{Name: "gessoFirstFrame", Sig: objc.Void, Fn: func(self objc.ID, _ *objc.Msg) {
 			if w := app.byView[self]; w != nil && w.opts.FirstFrame != nil {
 				w.opts.FirstFrame()
 			}
 		}},
-		{Cmd: sel("mouseDown:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.commitMarked()
-			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseDown, input.ButtonLeft))
-		})},
-		{Cmd: sel("mouseUp:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseUp, input.ButtonLeft))
-		})},
-		{Cmd: sel("rightMouseDown:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.commitMarked()
-			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseDown, input.ButtonRight))
-		})},
-		{Cmd: sel("rightMouseUp:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseUp, input.ButtonRight))
-		})},
-		{Cmd: sel("mouseMoved:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseMove, input.ButtonLeft))
-		})},
-		{Cmd: sel("mouseDragged:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, mouseEvent(w.view, ev, input.MouseMove, input.ButtonLeft))
-		})},
-		{Cmd: sel("mouseExited:"), Fn: onView(func(w *Window, ev objc.ID) {
+		onMouse("mouseDown:", input.MouseDown, input.ButtonLeft),
+		onMouse("mouseUp:", input.MouseUp, input.ButtonLeft),
+		onMouse("rightMouseDown:", input.MouseDown, input.ButtonRight),
+		onMouse("rightMouseUp:", input.MouseUp, input.ButtonRight),
+		onMouse("mouseMoved:", input.MouseMove, input.ButtonLeft),
+		onMouse("mouseDragged:", input.MouseMove, input.ButtonLeft),
+		onView("mouseExited:", func(w *Window, ev objc.ID) {
 			w.dispatch(ev, input.Event{Kind: input.MouseLeave})
-		})},
-		{Cmd: sel("scrollWheel:"), Fn: onView(func(w *Window, ev objc.ID) {
+		}),
+		onView("scrollWheel:", func(w *Window, ev objc.ID) {
 			w.dispatch(ev, scrollEvent(w.view, ev))
-		})},
-		{Cmd: sel("magnifyWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, gestureEvent(w.view, ev, input.Magnify))
-		})},
-		{Cmd: sel("rotateWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, gestureEvent(w.view, ev, input.Rotate))
-		})},
-		{Cmd: sel("swipeWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, gestureEvent(w.view, ev, input.Swipe))
-		})},
-		{Cmd: sel("smartMagnifyWithEvent:"), Fn: onView(func(w *Window, ev objc.ID) {
-			w.dispatch(ev, gestureEvent(w.view, ev, input.SmartMagnify))
-		})},
-		{Cmd: sel("draggingEntered:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) uint {
-			return dragOp(self, info, input.DragEnter)
+		}),
+		onGesture("magnifyWithEvent:", input.Magnify),
+		onGesture("rotateWithEvent:", input.Rotate),
+		onGesture("swipeWithEvent:", input.Swipe),
+		onGesture("smartMagnifyWithEvent:", input.SmartMagnify),
+		onDrag("draggingEntered:", input.DragEnter),
+		onDrag("draggingUpdated:", input.DragMove),
+		{Name: "draggingExited:", Sig: objc.VoidID, Fn: func(self objc.ID, m *objc.Msg) {
+			dragOp(self, m.ID(), input.DragLeave)
 		}},
-		{Cmd: sel("draggingUpdated:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) uint {
-			return dragOp(self, info, input.DragMove)
+		{Name: "prepareForDragOperation:", Sig: objc.BoolID, Fn: yes},
+		{Name: "performDragOperation:", Sig: objc.BoolID, Fn: func(self objc.ID, m *objc.Msg) {
+			m.ReturnBool(dragOp(self, m.ID(), input.DragDrop) != 0)
 		}},
-		{Cmd: sel("draggingExited:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) {
-			dragOp(self, info, input.DragLeave)
-		}},
-		{Cmd: sel("prepareForDragOperation:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
-		{Cmd: sel("performDragOperation:"), Fn: func(self objc.ID, _ objc.SEL, info objc.ID) bool {
-			return dragOp(self, info, input.DragDrop) != 0
-		}},
-		{Cmd: sel("cursorUpdate:"), Fn: onView(func(w *Window, _ objc.ID) {
+		onView("cursorUpdate:", func(w *Window, _ objc.ID) {
 			nsCursor(w.cursor).Send(sel("set"))
-		})},
-	}, append(imeMethods(), dragSourceMethods()...)...))
+		}),
+	}
+	methods = append(methods, imeMethods()...)
+	methods = append(methods, dragSourceMethods()...)
+	_, err = objc.NewClass("GessoView", class("NSView"), []string{"NSTextInputClient", "NSDraggingSource"}, methods)
 	if err != nil {
 		return fmt.Errorf("platform: register view: %w", err)
 	}
@@ -515,7 +522,7 @@ func buildMenu(opts Options) objc.ID {
 			if c.Key != 0 && c.Key < 0x110000 {
 				key = string(rune(c.Key))
 			}
-			it := item(c.Title, "stCommand:", key)
+			it := item(c.Title, "gessoCommand:", key)
 			it.Send(sel("setTarget:"), app.delegate)
 			it.Send(sel("setTag:"), i)
 			if key != "" {

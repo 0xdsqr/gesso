@@ -1,10 +1,8 @@
 package platform
 
 import (
-	"github.com/ebitengine/purego"
-	"github.com/ebitengine/purego/objc"
-
 	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/internal/objc"
 )
 
 const (
@@ -33,7 +31,7 @@ func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
 			return
 		}
 		urls := p.Send(sel("URLs"))
-		n := objc.Send[uint](urls, sel("count"))
+		n := urls.Uint(sel("count"))
 		paths := make([]string, 0, n)
 		for i := range n {
 			paths = append(paths, goString(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))))
@@ -85,7 +83,7 @@ func contentTypes(exts []string) objc.ID {
 		return 0
 	}
 	if !utLoaded {
-		if _, err := purego.Dlopen("/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers", purego.RTLD_GLOBAL|purego.RTLD_NOW); err != nil {
+		if _, err := objc.Load("/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers"); err != nil {
 			return 0
 		}
 		utLoaded = true
@@ -103,18 +101,18 @@ func contentTypes(exts []string) objc.ID {
 // window or, if the window has closed, on its own, and calls done with
 // whether the user chose something.
 func (w *Window) sheet(p objc.ID, done func(ok bool)) {
-	var block objc.Block
-	block = objc.NewBlock(func(_ objc.Block, result int) {
-		done(result == nsModalResponseOK)
+	var block *objc.Block
+	block = objc.NewBlock(func(m *objc.Msg) {
+		done(m.Int() == nsModalResponseOK)
 		Post(func() {
-			block.Release()
+			block.Free()
 			p.Send(sel("release"))
 		})
 	})
 	if w.ns == 0 || !w.open {
-		block.Release()
+		block.Free()
 		Post(func() {
-			done(objc.Send[int](p, sel("runModal")) == nsModalResponseOK)
+			done(p.Int(sel("runModal")) == nsModalResponseOK)
 			p.Send(sel("release"))
 		})
 		return
@@ -145,13 +143,13 @@ func (w *Window) Alert(o AlertOptions, done func(button int)) {
 	for _, b := range buttons {
 		a.Send(sel("addButtonWithTitle:"), nsString(b))
 	}
-	var block objc.Block
-	block = objc.NewBlock(func(_ objc.Block, result int) {
+	var block *objc.Block
+	block = objc.NewBlock(func(m *objc.Msg) {
 		if done != nil {
-			done(alertButton(result, len(buttons)))
+			done(alertButton(m.Int(), len(buttons)))
 		}
 		Post(func() {
-			block.Release()
+			block.Free()
 			a.Send(sel("release"))
 		})
 	})
@@ -177,7 +175,7 @@ func (w *Window) PickColor(initial gfx.Color, changed func(gfx.Color)) {
 	p.Send(sel("setColor:"), nsColorAlpha(initial))
 	colorChanged = changed
 	p.Send(sel("setTarget:"), app.delegate)
-	p.Send(sel("setAction:"), sel("stColor:"))
+	p.Send(sel("setAction:"), sel("gessoColor:"))
 	p.Send(sel("setContinuous:"), true)
 	p.Send(sel("orderFront:"), objc.ID(0))
 }
@@ -191,7 +189,7 @@ func colorFromPanel(sender objc.ID) {
 		return
 	}
 	comp := func(name string) uint8 {
-		v := objc.Send[float64](c, sel(name))
+		v := c.Float(sel(name))
 		return uint8(min(max(v, 0), 1)*255 + 0.5)
 	}
 	colorChanged(gfx.Color{R: comp("redComponent"), G: comp("greenComponent"), B: comp("blueComponent"), A: comp("alphaComponent")})

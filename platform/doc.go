@@ -3,8 +3,8 @@
 // bar, and wraps system services such as the clipboard, the keychain, and
 // file and alert dialogs.
 //
-// macOS is reached through the Objective-C runtime with purego, so no cgo is
-// needed. On other systems [Run] returns an error wrapping
+// macOS is reached through the Objective-C runtime with gesso's own bridge, in
+// internal/objc, so neither cgo nor any other module is needed. On other systems [Run] returns an error wrapping
 // [errors.ErrUnsupported] and the rest of the package does nothing.
 //
 // Everything except [Post] and [Window.InvalidateAfter] must be called on the

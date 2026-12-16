@@ -2,7 +2,7 @@
 
 What gesso does today, and what is planned next. Ticked items are done.
 
-- [x] **Pure Go, no cgo.** Builds with `CGO_ENABLED=0`; macOS is reached at runtime through [purego](https://github.com/ebitengine/purego).
+- [x] **Pure Go, no cgo.** Builds with `CGO_ENABLED=0`; macOS is reached at runtime through gesso's own bridge to C and Objective-C, in [internal/objc](../internal/objc).
 - [x] **Declarative layout.** Rows, columns and stacks with grow, padding, gaps, alignment, clipping and scroll views, rebuilt each frame from plain Go.
 - [x] **Software rendering.** Retina-aware canvas with rounded rectangles, strokes, paths (lines, quadratic and cubic curves, arcs), linear gradients, clipping and image blending.
 - [x] **Text.** The system font (SF on macOS) with Go fonts as fallback, a glyph cache, kerning, bold, and word or preformatted wrapping.

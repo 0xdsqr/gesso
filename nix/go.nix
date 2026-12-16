@@ -10,11 +10,11 @@ buildGoModule {
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.fileFilter (
-      file: file.hasExt "go" || file.name == "go.mod" || file.name == "go.sum"
+      file: file.hasExt "go" || file.hasExt "s" || file.name == "go.mod" || file.name == "go.sum"
     ) ../.;
   };
 
-  vendorHash = "sha256-KStge0dgkhiH3VyG97CYMGRbLj6mBBzGcFgUvfU0vTw=";
+  vendorHash = "sha256-Ev+AfYBqW7tU8JZghk0AhlG3t2Gl4aLk2qaaU50OrsI=";
   subPackages = [
     "cmd/launchbench"
     "examples/diff"

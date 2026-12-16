@@ -63,7 +63,7 @@ The `hello` launch breaks down like this (median ms from process start, loaded m
 | --- | ---: | --- |
 | `main` | 5.3 | Go runtime started and `main` ran |
 | `font` | 5.5 | System UI font loaded |
-| `platform:frameworks` | 9.2 | AppKit and Core Graphics loaded with purego |
+| `platform:frameworks` | 9.2 | AppKit and Core Graphics loaded |
 | `platform:launched` | 111 | `NSApplication` finished launching. Most of the wall time is spent here, inside AppKit. |
 | `platform:window` | 167 | Window created |
 | `first-draw` | 173 | gesso finished drawing the first frame (about 6 ms after the window existed) |

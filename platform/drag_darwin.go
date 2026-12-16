@@ -5,11 +5,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ebitengine/purego/objc"
-
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/internal/objc"
 )
 
 const nsEventTypeLeftMouseDragged = 6
@@ -31,7 +30,7 @@ const nsEventTypeLeftMouseDragged = 6
 // window's edge. At any other time, or with nothing to carry, it returns
 // false and does nothing.
 func (w *Window) DragOut(paths []string, text string, image *gfx.Canvas, frame geom.Rect) bool {
-	if !w.open || w.event == 0 || objc.Send[uint](w.event, sel("type")) != nsEventTypeLeftMouseDragged {
+	if !w.open || w.event == 0 || w.event.Uint(sel("type")) != nsEventTypeLeftMouseDragged {
 		return false
 	}
 	var items []objc.ID
@@ -51,16 +50,16 @@ func (w *Window) DragOut(paths []string, text string, image *gfx.Canvas, frame g
 		return false
 	}
 
-	b := objc.Send[nsRect](w.view, sel("bounds"))
-	at := nsRect{
-		Origin: nsPoint{X: float64(frame.X), Y: b.Size.H - float64(frame.Y) - float64(frame.H)},
-		Size:   nsSize{W: float64(frame.W), H: float64(frame.H)},
+	b := w.view.Rect(sel("bounds"))
+	at := objc.Rect{
+		X: float64(frame.X), Y: b.H - float64(frame.Y) - float64(frame.H),
+		W: float64(frame.W), H: float64(frame.H),
 	}
 	var img objc.ID
 	if image != nil && len(image.Pix) > 0 {
 		cg := cgImageWith(image.Pix, image.Width, image.Height, image.Stride, cgImageAlphaPremultipliedLast)
-		img = class("NSImage").Send(sel("alloc")).Send(sel("initWithCGImage:size:"), objc.ID(cg), at.Size)
-		cgImageRelease(cg)
+		img = class("NSImage").Send(sel("alloc")).Send(sel("initWithCGImage:size:"), objc.ID(cg), objc.Size{W: at.W, H: at.H})
+		cgImageRelease.Call(cg)
 		img.Send(sel("autorelease"))
 	}
 
@@ -68,8 +67,8 @@ func (w *Window) DragOut(paths []string, text string, image *gfx.Canvas, frame g
 	for i, pb := range items {
 		// Each item shows the image, the later ones stacked a little behind.
 		f := at
-		f.Origin.X += 3 * float64(min(i, 4))
-		f.Origin.Y -= 3 * float64(min(i, 4))
+		f.X += 3 * float64(min(i, 4))
+		f.Y -= 3 * float64(min(i, 4))
 		it := class("NSDraggingItem").Send(sel("alloc")).Send(sel("initWithPasteboardWriter:"), pb)
 		it.Send(sel("setDraggingFrame:contents:"), f, img)
 		list.Send(sel("addObject:"), it)
@@ -102,14 +101,16 @@ func validPath(s string) bool {
 
 // dragSourceMethods make the view the source of the drags [Window.DragOut]
 // starts.
-func dragSourceMethods() []objc.MethodDef {
-	return []objc.MethodDef{
-		{Cmd: sel("draggingSession:sourceOperationMaskForDraggingContext:"), Fn: func(objc.ID, objc.SEL, objc.ID, int) uint {
-			return nsDragOperationCopy
+func dragSourceMethods() []objc.Method {
+	return []objc.Method{
+		{Name: "draggingSession:sourceOperationMaskForDraggingContext:", Sig: objc.UintIDInt, Fn: func(_ objc.ID, m *objc.Msg) {
+			m.ReturnUint(nsDragOperationCopy)
 		}},
 		// Offering only copy, modifier keys would leave nothing to drop.
-		{Cmd: sel("ignoreModifierKeysForDraggingSession:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
-		{Cmd: sel("draggingSession:endedAtPoint:operation:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, _ nsPoint, op uint) {
+		{Name: "ignoreModifierKeysForDraggingSession:", Sig: objc.BoolID, Fn: yes},
+		{Name: "draggingSession:endedAtPoint:operation:", Sig: objc.VoidIDPointUint, Fn: func(self objc.ID, m *objc.Msg) {
+			m.ID() // the session; the point is in other registers
+			op := m.Uint()
 			if w := app.byView[self]; w != nil {
 				w.dispatch(0, input.Event{Kind: input.DragEnd, Dropped: op != 0})
 			}
