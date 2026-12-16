@@ -158,6 +158,9 @@ func steps(e float32) int {
 
 func hypot(x, y float32) float32 { return float32(math.Sqrt(float64(x*x + y*y))) }
 
+// far is the largest coordinate edges are drawn with.
+const far = 1e9
+
 // line adds the edge from (x0, y0) to (x1, y1).
 func (z *Rasterizer) line(x0, y0, x1, y1 float32) {
 	dir := float32(1)
@@ -165,11 +168,23 @@ func (z *Rasterizer) line(x0, y0, x1, y1 float32) {
 		dir, x0, y0, x1, y1 = -1, x1, y1, x0, y0
 	}
 	h := float32(z.h)
-	if !(y0 < y1) || !(y1 > 0) || !(y0 < h) || x0-x1 != x0-x1 {
-		return // level, above, below, or not finite
+	if !(y0 < y1) || !(y1 > 0) || !(y0 < h) {
+		return // level, above, below, or not a number
+	}
+	// Numbers too large to calculate with are brought in to where the edge
+	// is still far outside any mask.
+	if !(y0 >= -far && y1 <= far && x0 >= -far && x0 <= far && x1 >= -far && x1 <= far) {
+		if x0 != x0 || x1 != x1 {
+			return
+		}
+		x0, y0 = min(max(x0, -far), far), max(y0, -far)
+		x1, y1 = min(max(x1, -far), far), min(y1, far)
+	}
+	slope := (x1 - x0) / (y1 - y0)
+	if slope-slope != 0 {
+		return // of next to no height
 	}
 	z.dirty = true
-	slope := (x1 - x0) / (y1 - y0)
 	top, bottom := max(y0, 0), min(y1, h)
 	w := float32(z.w)
 	x := x0 + (top-y0)*slope

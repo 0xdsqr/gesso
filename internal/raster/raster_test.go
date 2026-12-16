@@ -231,6 +231,20 @@ func TestNotFinite(t *testing.T) {
 		z.Close()
 		mask(&z, 20, 20, NonZero)
 	}
+	// An edge of hardly any height has a slope past the largest number.
+	z.Reset(20, 20)
+	polygon(&z, pt{0, 0}, pt{1e9, math.SmallestNonzeroFloat32}, pt{5, 5}, pt{0, 5})
+	for i, v := range z.acc {
+		if v != v {
+			t.Fatalf("sum %d is not a number", i)
+		}
+	}
+	// Edges that go on for ever still fill what they enclose.
+	z.Reset(20, 20)
+	polygon(&z, pt{10, -inf}, pt{inf, -inf}, pt{inf, inf}, pt{10, inf})
+	if m := mask(&z, 20, 20, NonZero); m[5] != 0 || m[15] != 255 {
+		t.Errorf("half the plane covers %d on the left and %d on the right, want 0 and 255", m[5], m[15])
+	}
 }
 
 func FuzzRasterizer(f *testing.F) {
