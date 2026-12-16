@@ -1,4 +1,8 @@
-{ lib, buildGoModule }:
+{
+  lib,
+  buildGoModule,
+  go-tools,
+}:
 buildGoModule {
   pname = "gesso";
   version = "0.0.0";
@@ -27,11 +31,16 @@ buildGoModule {
     GOTOOLCHAIN = "local";
   };
 
+  nativeCheckInputs = [ go-tools ];
+
+  # The check CI runs: vet, staticcheck, and the tests in random order.
+  # Benchmarks run on demand with `nix run .#bench`, not here.
   checkPhase = ''
     runHook preCheck
+    export STATICCHECK_CACHE="$TMPDIR/staticcheck"
     go vet ./...
-    go test ./...
-    go test -run='^$' -bench=. -benchtime=1x ./...
+    staticcheck ./...
+    go test -count=1 -shuffle=on ./...
     runHook postCheck
   '';
 }
