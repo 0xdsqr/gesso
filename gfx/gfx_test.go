@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"testing"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -238,4 +239,84 @@ func TestImageView(t *testing.T) {
 	if im.Bounds() != image.Rect(0, 0, 3, 2) || &im.Pix[0] != &c.Pix[0] {
 		t.Error("Image does not share the canvas pixels")
 	}
+}
+
+// Strokes cover what geometry says they should: the ring of a circle and the
+// band around a corner, whichever way they turn.
+func TestStrokeShape(t *testing.T) {
+	const size = 120
+	coverage := func(draw func(p *Path), width float32) []float64 {
+		c := NewCanvas(size, size, 1)
+		var p Path
+		draw(&p)
+		c.StrokePath(&p, width, Color{A: 255})
+		out := make([]float64, size*size)
+		for i := range out {
+			out[i] = float64(c.Pix[i*4+3]) / 255
+		}
+		return out
+	}
+	check := func(name string, got []float64, inside func(x, y float64) bool) {
+		t.Helper()
+		const n = 8
+		for i, g := range got {
+			hits := 0
+			for k := range n * n {
+				if inside(float64(i%size)+(float64(k%n)+0.5)/n, float64(i/size)+(float64(k/n)+0.5)/n) {
+					hits++
+				}
+			}
+			if want := float64(hits) / (n * n); math.Abs(g-want) > 0.15 {
+				t.Errorf("%s: pixel (%d, %d) is %.2f covered, want %.2f", name, i%size, i/size, g, want)
+				return
+			}
+		}
+	}
+	for _, w := range []float64{2, 5, 24} {
+		ring := func(x, y float64) bool { return math.Abs(math.Hypot(x-60, y-60)-40) < w/2 }
+		check("circle", coverage(func(p *Path) { p.Circle(60, 60, 40) }, float32(w)), ring)
+		check("circle the other way", coverage(func(p *Path) {
+			p.MoveTo(100, 60)
+			p.Arc(60, 60, 40, 2*math.Pi, 0)
+			p.Close()
+		}, float32(w)), ring)
+
+		near := func(x, y float64, pts ...[2]float64) bool {
+			for i := 1; i < len(pts); i++ {
+				a, b := pts[i-1], pts[i]
+				dx, dy := b[0]-a[0], b[1]-a[1]
+				u := min(max(((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy), 0), 1)
+				if math.Hypot(x-a[0]-u*dx, y-a[1]-u*dy) < w/2 {
+					return true
+				}
+			}
+			return false
+		}
+		tri := [][2]float64{{20, 25}, {100, 40}, {45, 100}, {20, 25}}
+		check("triangle", coverage(func(p *Path) {
+			for i, q := range tri[:3] {
+				if i == 0 {
+					p.MoveTo(float32(q[0]), float32(q[1]))
+				} else {
+					p.LineTo(float32(q[0]), float32(q[1]))
+				}
+			}
+			p.Close()
+			// What follows a closed outline is not disturbed by it.
+			p.MoveTo(100, 80)
+			p.LineTo(100, 104)
+		}, float32(w)), func(x, y float64) bool {
+			return near(x, y, tri...) || near(x, y, [2]float64{100, 80}, [2]float64{100, 104})
+		})
+		bend := [][2]float64{{20, 60}, {50, 60}, {80, 57}, {100, 20}}
+		check("bend", coverage(func(p *Path) {
+			p.MoveTo(20, 60)
+			p.LineTo(50, 60)
+			p.LineTo(50, 60)
+			p.LineTo(80, 57)
+			p.LineTo(100, 20)
+		}, float32(w)), func(x, y float64) bool { return near(x, y, bend...) })
+	}
+	dot := coverage(func(p *Path) { p.MoveTo(60, 60) }, 10)
+	check("dot", dot, func(x, y float64) bool { return math.Hypot(x-60, y-60) < 5 })
 }

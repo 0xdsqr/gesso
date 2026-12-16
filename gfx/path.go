@@ -1,12 +1,11 @@
 package gfx
 
 import (
-	"image"
 	"math"
-
-	"golang.org/x/image/vector"
+	"slices"
 
 	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/internal/raster"
 )
 
 // Path is a shape made of subpaths of lines and curves, filled or stroked
@@ -72,15 +71,33 @@ func (p *Path) Arc(cx, cy, r, a0, a1 float32) {
 		odd := math.Mod(math.Floor(a/turn), 2)
 		sweep = math.Copysign((2+odd)*turn+rem, sweep)
 	}
-	steps := max(int(math.Ceil(math.Abs(sweep)/(math.Pi/16))), 1)
-	for i := 0; i <= steps; i++ {
-		a := start + sweep*float64(i)/float64(steps)
-		x, y := cx+r*float32(math.Cos(a)), cy+r*float32(math.Sin(a))
-		if i == 0 && len(p.subs) == 0 {
-			p.MoveTo(x, y)
-		} else {
-			p.LineTo(x, y)
-		}
+	p.ellipseArc(float64(cx), float64(cy), float64(r), float64(r), start, sweep)
+}
+
+// ellipseArc adds the arc of an ellipse with radii rx and ry as cubic curves
+// of up to an eighth of a turn each, which stray from it by less than a
+// millionth of the radius.
+func (p *Path) ellipseArc(cx, cy, rx, ry, start, sweep float64) {
+	n := max(int(math.Ceil(math.Abs(sweep)/(math.Pi/4))), 1)
+	step := sweep / float64(n)
+	// The distance from the ends to the control points, along the tangents,
+	// that puts the middle of the curve on the circle.
+	k := 4.0 / 3 * math.Tan(step/4)
+	sin, cos := math.Sincos(start)
+	x, y := cx+rx*cos, cy+ry*sin
+	if len(p.subs) == 0 {
+		p.MoveTo(float32(x), float32(y))
+	} else {
+		p.LineTo(float32(x), float32(y))
+	}
+	for i := 1; i <= n; i++ {
+		sin1, cos1 := math.Sincos(start + step*float64(i))
+		x1, y1 := cx+rx*cos1, cy+ry*sin1
+		p.CubeTo(
+			float32(x-k*rx*sin), float32(y+k*ry*cos),
+			float32(x1+k*rx*sin1), float32(y1-k*ry*cos1),
+			float32(x1), float32(y1))
+		x, y, sin, cos = x1, y1, sin1, cos1
 	}
 }
 
@@ -93,16 +110,8 @@ func (p *Path) Circle(cx, cy, r float32) {
 
 // Ellipse adds a closed ellipse around (cx, cy) with radii rx and ry.
 func (p *Path) Ellipse(cx, cy, rx, ry float32) {
-	const n = 48
-	for i := 0; i <= n; i++ {
-		a := 2 * math.Pi * float64(i) / n
-		x, y := cx+rx*float32(math.Cos(a)), cy+ry*float32(math.Sin(a))
-		if i == 0 {
-			p.MoveTo(x, y)
-		} else {
-			p.LineTo(x, y)
-		}
-	}
+	p.MoveTo(cx+rx, cy)
+	p.ellipseArc(float64(cx), float64(cy), float64(rx), float64(ry), 0, 2*math.Pi)
 	p.Close()
 }
 
@@ -127,9 +136,7 @@ type polyline struct {
 }
 
 type pathScratch struct {
-	z    vector.Rasterizer
-	eo   evenOdd
-	img  image.Alpha
+	z    raster.Rasterizer
 	mask []byte
 	pts  []geom.Point
 	pls  []polyline
@@ -137,11 +144,24 @@ type pathScratch struct {
 	oy   float32
 	w, h int
 
-	// evenOdd sends polygons to eo rather than z, and clipped sends them
-	// through polyClipped first.
-	evenOdd, clipped bool
-	clipA, clipB     []vec
-	clipOut          []geom.Point
+	// For stroking: the points of one unbroken line, its normals, and the
+	// outline being made, with the limits join and around work to.
+	run, normals, side []geom.Point
+	lengths            []float32
+	turn               float64
+	hw, straight       float32
+
+	// clipped sends polygons through polyClipped before z.
+	clipped      bool
+	clipA, clipB []vec
+	clipOut      []geom.Point
+}
+
+func (p *Path) rule() raster.Rule {
+	if p.EvenOdd {
+		return raster.EvenOdd
+	}
+	return raster.NonZero
 }
 
 func (c *Canvas) flatten(p *Path) *pathScratch {
@@ -162,7 +182,12 @@ func (c *Canvas) flatten(p *Path) *pathScratch {
 			}
 			from := ps.pts[len(ps.pts)-1]
 			c1, c2 := sc(pt.c1), sc(pt.c2)
-			n := curveSteps(from, c1, c2, end)
+			var n int
+			if pt.op == 1 {
+				n = raster.QuadSteps(from.X, from.Y, c1.X, c1.Y, end.X, end.Y)
+			} else {
+				n = raster.CubicSteps(from.X, from.Y, c1.X, c1.Y, c2.X, c2.Y, end.X, end.Y)
+			}
 			for k := 1; k <= n; k++ {
 				t := float32(k) / float32(n)
 				if pt.op == 1 {
@@ -175,14 +200,6 @@ func (c *Canvas) flatten(p *Path) *pathScratch {
 		ps.pls = append(ps.pls, polyline{a: start, b: len(ps.pts), closed: s.closed})
 	}
 	return ps
-}
-
-func curveSteps(a, b, c, d geom.Point) int {
-	l := dist(a, b) + dist(b, c) + dist(c, d)
-	if !(l < 128) {
-		return 64
-	}
-	return max(int(l/2), 2)
 }
 
 func quad(a, b, c geom.Point, t float32) geom.Point {
@@ -208,7 +225,7 @@ func (c *Canvas) FillPath(p *Path, col Color) {
 	if col.A == 0 {
 		return
 	}
-	c.rasterize(c.flatten(p), 0, col, nil, p.EvenOdd)
+	c.rasterize(c.flatten(p), 0, col, nil, p.rule())
 }
 
 // FillPathLinear fills p with a linear gradient running from c0 at a to c1 at
@@ -223,7 +240,7 @@ func (c *Canvas) FillPathLinear(p *Path, a, b geom.Point, c0, c1 Color) {
 			t = clamp01(((x-ax)*dx + (y-ay)*dy) / l2)
 		}
 		return Lerp(c0, c1, t)
-	}, p.EvenOdd)
+	}, p.rule())
 }
 
 // Lerp mixes a and b channel by channel: t=0 gives a and t=1 gives b.
@@ -237,10 +254,10 @@ func (c *Canvas) StrokePath(p *Path, width float32, col Color) {
 	if col.A == 0 || !(width > 0) {
 		return
 	}
-	c.rasterize(c.flatten(p), width*c.Scale/2, col, nil, false)
+	c.rasterize(c.flatten(p), width*c.Scale/2, col, nil, raster.NonZero)
 }
 
-func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x, y float32) Color, evenOdd bool) {
+func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x, y float32) Color, rule raster.Rule) {
 	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
 	finite := true
@@ -271,13 +288,8 @@ func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x,
 	}
 	w, h := x1-x0, y1-y0
 	ps.ox, ps.oy, ps.w, ps.h = float32(x0), float32(y0), w, h
-	ps.evenOdd = evenOdd
 	ps.clipped = !finite || bx0 < float64(x0) || by0 < float64(y0) || bx1 > float64(x1) || by1 > float64(y1)
-	if evenOdd {
-		ps.eo.reset(w, h)
-	} else {
-		ps.z.Reset(w, h)
-	}
+	ps.z.Reset(w, h)
 	for _, pl := range ps.pls {
 		pts := ps.pts[pl.a:pl.b]
 		if len(pts) == 0 {
@@ -295,13 +307,7 @@ func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x,
 		ps.mask = make([]byte, w*h)
 	}
 	ps.mask = ps.mask[:w*h]
-	if evenOdd {
-		ps.eo.readOut(ps.mask)
-	} else {
-		clear(ps.mask)
-		ps.img = image.Alpha{Pix: ps.mask, Stride: w, Rect: image.Rect(0, 0, w, h)}
-		ps.z.Draw(&ps.img, ps.img.Rect, image.Opaque, image.Point{})
-	}
+	ps.z.Mask(ps.mask, rule)
 	if shade == nil {
 		c.BlendMask(ps.mask, w, h, w, x0, y0, col)
 		return
@@ -326,59 +332,138 @@ func (ps *pathScratch) poly(pts []geom.Point) {
 	ps.emit(pts, ps.ox, ps.oy)
 }
 
-// emit adds the closed polygon pts, less (ox, oy), to the rasterizer in use.
+// emit adds the closed polygon pts, less (ox, oy), to the rasterizer.
 func (ps *pathScratch) emit(pts []geom.Point, ox, oy float32) {
-	if ps.evenOdd {
-		ps.eo.polygon(pts, ox, oy)
-		return
-	}
 	ps.z.MoveTo(pts[0].X-ox, pts[0].Y-oy)
 	for _, q := range pts[1:] {
 		ps.z.LineTo(q.X-ox, q.Y-oy)
 	}
-	ps.z.ClosePath()
+	ps.z.Close()
 }
 
+// stroke adds the outline of a line through pts, hw to either side, with
+// round joins and ends. Points that are not finite break the line.
 func (ps *pathScratch) stroke(pts []geom.Point, closed bool, hw float32) {
-	for i, a := range pts {
-		ps.disc(a, hw)
-		if i > 0 {
-			ps.segment(pts[i-1], a, hw)
+	run := ps.run[:0]
+	for _, q := range pts {
+		if q.X-q.X != 0 || q.Y-q.Y != 0 {
+			ps.strokeRun(run, false, hw)
+			run, closed = run[:0], false
+			continue
+		}
+		if len(run) == 0 || dist(run[len(run)-1], q) > samePoint {
+			run = append(run, q)
 		}
 	}
-	if closed && len(pts) > 1 && pts[0] != pts[len(pts)-1] {
-		ps.disc(pts[0], hw)
-		ps.segment(pts[len(pts)-1], pts[0], hw)
+	if closed && len(run) > 1 && dist(run[len(run)-1], run[0]) <= samePoint {
+		run = run[:len(run)-1]
 	}
+	ps.strokeRun(run, closed, hw)
+	ps.run = run
 }
 
-func (ps *pathScratch) segment(p0, a geom.Point, hw float32) {
-	l := dist(p0, a)
-	if l == 0 {
+// samePoint is how close, in pixels, two points of a line can be before the
+// segment between them is too short to have a direction worth knowing.
+const samePoint = 1.0 / 1024
+
+// strokeRun is stroke for finite points, each different from the one before.
+//
+// Walking along the line, the outline is the path hw to the left. At the end
+// it goes round to the other side and comes back along that, which is again
+// on the left walking the other way. A closed line has no ends, so its two
+// sides are outlines of their own, and as they run opposite ways the middle
+// stays empty.
+func (ps *pathScratch) strokeRun(pts []geom.Point, closed bool, hw float32) {
+	if len(pts) == 0 {
 		return
 	}
-	nx, ny := -(a.Y-p0.Y)/l*hw, (a.X-p0.X)/l*hw
-	q := [4]geom.Point{
-		{X: p0.X + nx, Y: p0.Y + ny},
-		{X: a.X + nx, Y: a.Y + ny},
-		{X: a.X - nx, Y: a.Y - ny},
-		{X: p0.X - nx, Y: p0.Y - ny},
+	// The largest turn that can be drawn as one line: that strays from a
+	// circle by hw (1 - cos turn/2), about hw turn²/8, here a twentieth of a
+	// pixel.
+	ps.turn = min(math.Sqrt(0.4/float64(hw)), math.Pi/4)
+	ps.hw, ps.straight = hw, hw*hw*float32(math.Cos(ps.turn))
+	ps.side = ps.side[:0]
+	if len(pts) == 1 {
+		ps.around(pts[0], geom.Point{Y: hw}, 2*math.Pi)
+		ps.poly(ps.side)
+		return
 	}
-	ps.poly(q[:])
+	ps.offset(pts, closed, hw)
+	if closed {
+		ps.poly(ps.side)
+		ps.side = ps.side[:0]
+	}
+	slices.Reverse(pts)
+	ps.offset(pts, closed, hw)
+	ps.poly(ps.side)
 }
 
-var discUnit = func() (u [16]geom.Point) {
-	for i := range u {
-		a := -2 * math.Pi * float64(i) / 16
-		u[i] = geom.Point{X: float32(math.Cos(a)), Y: float32(math.Sin(a))}
+// offset appends to side the path hw to the left of pts and, if the line is
+// not closed, the half circle round its end.
+func (ps *pathScratch) offset(pts []geom.Point, closed bool, hw float32) {
+	last := len(pts) - 1
+	ns, ls := ps.normals[:0], ps.lengths[:0] // of the segment that starts at each point
+	for i, a := range pts {
+		b := pts[0]
+		if i < last {
+			b = pts[i+1]
+		} else if !closed {
+			break
+		}
+		l := dist(a, b)
+		k := hw / l
+		ns = append(ns, geom.Point{X: (a.Y - b.Y) * k, Y: (b.X - a.X) * k})
+		ls = append(ls, l)
 	}
-	return u
-}()
-
-func (ps *pathScratch) disc(c geom.Point, r float32) {
-	var pts [16]geom.Point
-	for i, u := range discUnit {
-		pts[i] = geom.Point{X: c.X + r*u.X, Y: c.Y + r*u.Y}
+	ps.normals, ps.lengths = ns, ls
+	if closed {
+		ps.join(pts[0], ns[last], ns[0], min(ls[last], ls[0]))
+	} else {
+		ps.side = append(ps.side, add(pts[0], ns[0]))
 	}
-	ps.poly(pts[:])
+	for i := 1; i < len(ns); i++ {
+		ps.join(pts[i], ns[i-1], ns[i], min(ls[i-1], ls[i]))
+	}
+	if !closed {
+		ps.around(pts[last], ns[last-1], math.Pi)
+	}
 }
+
+// join appends to side the corner at p, where the line turns from the
+// segment with normal a to the one with normal b, the shorter of which is l
+// long.
+func (ps *pathScratch) join(p, a, b geom.Point, l float32) {
+	hw2 := ps.hw * ps.hw
+	dot, cross := a.X*b.X+a.Y*b.Y, a.X*b.Y-a.Y*b.X
+	switch {
+	case dot >= ps.straight:
+		ps.side = append(ps.side, add(p, a), add(p, b))
+	case cross > 0 && hw2*(hw2-dot) < l*l*(hw2+dot):
+		// The inside of the corner. The two sides cross at a+b scaled to
+		// reach both, which is hw tan(turn/2) back along each segment, and
+		// so on them if they are that long.
+		k := hw2 / (hw2 + dot)
+		ps.side = append(ps.side, geom.Point{X: p.X + (a.X+b.X)*k, Y: p.Y + (a.Y+b.Y)*k})
+	case cross > 0:
+		// The segments are too short for their sides to meet. Going by way
+		// of p keeps the overlap wound the same way as the rest.
+		ps.side = append(ps.side, add(p, a), p, add(p, b))
+	default:
+		ps.around(p, a, math.Atan2(float64(-cross), float64(dot)))
+		ps.side = append(ps.side, add(p, b))
+	}
+}
+
+// around appends to side the arc round p from p+n, turning right by angle.
+func (ps *pathScratch) around(p, n geom.Point, angle float64) {
+	k := max(int(math.Ceil(angle/ps.turn)), 1)
+	s, c := math.Sincos(-angle / float64(k))
+	sin, cos := float32(s), float32(c)
+	ps.side = append(ps.side, add(p, n))
+	for range k {
+		n = geom.Point{X: n.X*cos - n.Y*sin, Y: n.X*sin + n.Y*cos}
+		ps.side = append(ps.side, add(p, n))
+	}
+}
+
+func add(a, b geom.Point) geom.Point { return geom.Point{X: a.X + b.X, Y: a.Y + b.Y} }
