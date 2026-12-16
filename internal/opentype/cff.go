@@ -58,9 +58,15 @@ const (
 	dictFDSelect    = 12<<8 | 37
 )
 
-// dict calls fn with each operator in t and its operands, real numbers given
-// as zero since none are needed.
-func dict(t table, fn func(op int, args []int)) {
+// maxDict is the most of a dictionary that is read. They take a few hundred
+// bytes; only a damaged font has one as long as this.
+const maxDict = 1 << 12
+
+// dict returns the operands of each of the operators in t that are used here,
+// the last there are. Real numbers are given as zero, since none are needed.
+func dict(t table) map[int][]int {
+	t = t.slice(0, maxDict)
+	found := map[int][]int{}
 	var args []int
 	for i := 0; i < len(t); {
 		b := t.u8(i)
@@ -71,7 +77,11 @@ func dict(t table, fn func(op int, args []int)) {
 				b = 12<<8 | t.u8(i)
 				i++
 			}
-			fn(b, args)
+			switch b {
+			case dictCharStrings, dictPrivate, dictSubrs, dictFDArray, dictFDSelect:
+				found[b] = args
+				args = nil
+			}
 			args = args[:0]
 		case b == 28:
 			args = append(args, t.i16(i))
@@ -95,6 +105,7 @@ func dict(t table, fn func(op int, args []int)) {
 			i++
 		}
 	}
+	return found
 }
 
 func parseCFF(t table) (*cff, error) {
@@ -104,44 +115,32 @@ func parseCFF(t table) (*cff, error) {
 	_, rest = readIndex(rest) // strings
 	c.global, _ = readIndex(rest)
 
-	private := func(args []int) {
-		var local index
-		if len(args) == 2 {
-			size, at := args[0], args[1]
-			dict(t.slice(at, size), func(op int, args []int) {
-				if op == dictSubrs && len(args) == 1 {
-					local, _ = readIndex(t.from(at + args[0]))
-				}
-			})
-		}
-		c.local = append(c.local, local)
-	}
-	dict(tops.at(0), func(op int, args []int) {
-		if len(args) == 0 {
-			return
-		}
-		switch op {
-		case dictCharStrings:
-			c.glyphs, _ = readIndex(t.from(args[0]))
-		case dictPrivate:
-			private(args)
-		case dictFDSelect:
-			c.selector = t.from(args[0])
-		case dictFDArray:
-			// Large fonts are divided into several with a dictionary each.
-			c.local = nil
-			fonts, _ := readIndex(t.from(args[0]))
-			for i := range min(fonts.n, 256) {
-				var p []int
-				dict(fonts.at(i), func(op int, args []int) {
-					if op == dictPrivate {
-						p = append(p, args...)
-					}
-				})
-				private(p)
+	// private returns the private subroutines a font dict leads to.
+	private := func(d map[int][]int) (local index) {
+		if p := d[dictPrivate]; len(p) == 2 {
+			size, at := p[0], p[1]
+			if subrs := dict(t.slice(at, size))[dictSubrs]; len(subrs) == 1 {
+				local, _ = readIndex(t.from(at + subrs[0]))
 			}
 		}
-	})
+		return local
+	}
+	top := dict(tops.at(0))
+	if at := top[dictCharStrings]; len(at) == 1 {
+		c.glyphs, _ = readIndex(t.from(at[0]))
+	}
+	if at := top[dictFDArray]; len(at) == 1 {
+		// Large fonts are divided into several with a dictionary each.
+		fonts, _ := readIndex(t.from(at[0]))
+		for i := range min(fonts.n, 256) {
+			c.local = append(c.local, private(dict(fonts.at(i))))
+		}
+		if at := top[dictFDSelect]; len(at) == 1 {
+			c.selector = t.from(at[0])
+		}
+	} else {
+		c.local = []index{private(top)}
+	}
 	if c.glyphs.n == 0 {
 		return nil, errors.New("opentype: the CFF table has no glyphs")
 	}

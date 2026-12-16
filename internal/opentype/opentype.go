@@ -149,6 +149,9 @@ func Parse(data []byte, index int) (*Font, error) {
 			return nil, err
 		}
 	}
+	if len(f.glyf) == 0 && f.cff == nil && len(f.Table("sbix")) == 0 {
+		return nil, errors.New("opentype: the font has no outlines of a kind gesso reads")
+	}
 	return f, nil
 }
 
@@ -182,6 +185,9 @@ func (f *Font) bearing(g int) (int, bool) {
 // Glyph returns the glyph for r, or 0 if the font has none.
 func (f *Font) Glyph(r rune) GlyphID {
 	g := f.cmap.lookup(int(r))
+	if g == 0 && f.cmap.symbol && r >= 0 && r < 0x100 {
+		g = f.cmap.lookup(0xF000 + int(r))
+	}
 	if g >= f.NumGlyphs {
 		return 0
 	}
@@ -218,6 +224,9 @@ type cmap struct {
 	format int
 	t      table
 	n      int // segments or groups
+	// symbol is whether the characters are a symbol font's own, numbered from
+	// U+F000, which also stand in for the first 256.
+	symbol bool
 }
 
 // findCmap picks the subtable that covers the most: one for all of Unicode
@@ -228,21 +237,25 @@ func findCmap(t table) cmap {
 	for i := range t.count(t.u16(2), 4, 8) {
 		rec := t.from(4 + 8*i)
 		platform, encoding := rec.u16(0), rec.u16(2)
-		if platform != 0 && (platform != 3 || encoding != 1 && encoding != 10) {
+		symbol := platform == 3 && encoding == 0
+		if platform != 0 && (platform != 3 || encoding != 1 && encoding != 10) && !symbol {
 			continue // not Unicode
 		}
 		sub := t.from(rec.u32(4))
-		c := cmap{format: sub.u16(0), t: sub}
+		c := cmap{format: sub.u16(0), t: sub, symbol: symbol}
 		s := 0
 		switch c.format {
 		case 4:
-			s = 2
+			s = 4
 			c.n = sub.count(sub.u16(6)/2, 16, 8)
 		case 6:
-			s = 1
+			s = 2
 		case 12:
-			s = 3
+			s = 6
 			c.n = sub.count(sub.u32(12), 16, 12)
+		}
+		if symbol {
+			s = min(s, 1) // only if there is nothing else
 		}
 		if s > score {
 			best, score = c, s

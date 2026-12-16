@@ -1,6 +1,9 @@
 package opentype
 
-import "errors"
+import (
+	"errors"
+	"math"
+)
 
 // Op is a kind of outline segment.
 type Op uint8
@@ -274,7 +277,10 @@ func (f *Font) loadComposite(o *Outline, t table, depth int) error {
 		if fl&argsAreXY != 0 {
 			dx, dy = float32(a), float32(b)
 			if fl&scaledOffset != 0 {
-				dx, dy = m[0]*dx+m[2]*dy, m[1]*dx+m[3]*dy
+				// By how much the part is scaled, but not turned, as Apple
+				// has it: the specification does not say.
+				dx *= hypot(m[0], m[1])
+				dy *= hypot(m[2], m[3])
 			}
 		} else {
 			// Move the part so that its point b meets point a so far.
@@ -298,6 +304,8 @@ func (f *Font) loadComposite(o *Outline, t table, depth int) error {
 		}
 	}
 }
+
+func hypot(x, y float32) float32 { return float32(math.Sqrt(float64(x*x + y*y))) }
 
 // contours turns the points into segments.
 func (o *Outline) contours() {

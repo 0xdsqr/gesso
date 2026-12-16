@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/0xdsqr/gesso/internal/plainfont"
 )
@@ -33,6 +34,9 @@ func makeFont(version string, tables map[string][]byte) []byte {
 		"hhea": join(words(1, 0, 800, -200, 50), make([]byte, 24), words(4)),
 		"hmtx": words(500, 0, 510, 0, 520, 0, 530, 0),
 		"cmap": cmapTable(3, 1, segments),
+	}
+	if version == trueType {
+		all["glyf"] = []byte{0}
 	}
 	for tag, data := range tables {
 		all[tag] = data
@@ -100,6 +104,9 @@ func TestCmap(t *testing.T) {
 		// The last glyph is past the end of the font.
 		{"trimmed", cmapTable(0, 3, trimmed), map[rune]GlyphID{'@': 0, 'A': 2, 'B': 0, 'C': 0, 'D': 0}},
 		{"not Unicode", cmapTable(1, 0, trimmed), map[rune]GlyphID{'A': 0}},
+		{"symbols", cmapTable(3, 0, words(6, 14, 0, 0xF041, 2, 2, 3)), map[rune]GlyphID{
+			0xF041: 2, 0xF042: 3, 'A': 2, 'B': 3, 'C': 0, 0x141: 0, -1: 0,
+		}},
 	} {
 		f := parse(t, makeFont(trueType, map[string][]byte{"cmap": c.cmap}))
 		for r, want := range c.want {
@@ -191,6 +198,10 @@ func TestTrueTypeOutline(t *testing.T) {
 		{"scaled", 2, composite(byteOffset|scale, 1, 10<<8, 1<<13), square(10, 0, 50, 50)},
 		{"stretched", 2, composite(byteOffset|xyScale, 1, 10<<8, 1<<13, 3<<13), square(10, 0, 50, 150)},
 		{"scaled offset", 2, composite(byteOffset|xyScale|scaledOffset, 1, 10<<8, 1<<13, 1<<14), square(5, 0, 50, 100)},
+		{ // the offset is scaled like the part, but not turned
+			"scaled and turned", 2, composite(byteOffset|twoByTwo|scaledOffset, 1, 20<<8, 0, 1<<13, -1<<13, 0),
+			segs(Move, at{10, 0}, Line, at{10, 50}, Line, at{-40, 50}, Line, at{-40, 0}, Line, at{10, 0}),
+		},
 		{
 			"turned", 2, composite(byteOffset|twoByTwo, 1, 0, 0, 1<<14, -1<<14, 0),
 			segs(Move, at{0, 0}, Line, at{0, 100}, Line, at{-100, 100}, Line, at{-100, 0}, Line, at{0, 0}),
@@ -480,6 +491,61 @@ func TestCollection(t *testing.T) {
 		if _, err := Parse(bad, 0); err == nil {
 			t.Errorf("parsed %q", bad)
 		}
+	}
+}
+
+// Fonts whose shapes are of a kind gesso cannot draw would show as blanks.
+func TestNoOutlines(t *testing.T) {
+	for name, tables := range map[string]map[string][]byte{
+		"none": {"glyf": nil},
+		"CFF2": {"glyf": nil, "CFF2": {2, 0, 5, 0}},
+	} {
+		if _, err := Parse(makeFont(trueType, tables), 0); err == nil {
+			t.Errorf("%s: parsed a font without outlines", name)
+		}
+	}
+	if _, err := Parse(makeFont(trueType, map[string][]byte{"glyf": nil, "sbix": words(1, 1, 0, 0)}), 0); err != nil {
+		t.Errorf("a font of pictures: %v", err)
+	}
+}
+
+// Damaged tables whose parts all point at each other must not add up to more
+// than the machine can hold.
+func TestAmplification(t *testing.T) {
+	const n = 8000
+	repeat := func(v, n int) []byte { return bytes.Repeat(words(v), n) }
+	// The script lists feature 0 n times, which lists lookups 0 to n, all of
+	// them the same one, which lists one subtable n times.
+	lookup := join(words(2, 0, n), repeat(0, n))
+	list := join(words(n), repeat(2+2*n, n), lookup)
+	var numbers []byte
+	for i := range n {
+		numbers = append(numbers, words(i)...)
+	}
+	features := join(words(1), []byte("kern"), words(8), words(0, n), numbers)
+	script := join(words(4, 0), words(0, 0xFFFF, n), repeat(0, n))
+	scripts := join(words(1), []byte("latn"), words(8), script)
+	gpos := join(words(1, 0, 10, 10+len(scripts), 10+len(scripts)+len(features)), scripts, features, list)
+	// A CFF dictionary that says where its private one is many times over.
+	const times = 200_000
+	private := program(8, 100, string(rune(dictPrivate)))
+	cff := join([]byte{1, 0, 4, 1}, cffIndex([]byte("x")), words(1), []byte{4, 0, 0, 0, 1},
+		be.AppendUint32(nil, uint32(1+len(private)*times)), bytes.Repeat(private, times))
+
+	start := time.Now()
+	f := parse(t, makeFont(trueType, map[string][]byte{"GPOS": gpos}))
+	subtables := 0
+	for _, l := range f.kern.lookups {
+		subtables += len(l)
+	}
+	if subtables == 0 || subtables > 2*maxSubtables {
+		t.Errorf("kept %d subtables", subtables)
+	}
+	if _, err := Parse(makeFont(openType, map[string][]byte{"CFF ": cff}), 0); err == nil {
+		t.Error("parsed a CFF table without glyphs")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("parsing took %v", d)
 	}
 }
 

@@ -63,6 +63,11 @@ func findKerning(gpos, kern table) (k kerning) {
 	return k
 }
 
+// maxSubtables is about the most kerning subtables a font can have, far more
+// than any does. The parts of a damaged table can all point at each other,
+// and come to more than there is memory for.
+const maxSubtables = 1 << 12
+
 // pairLookups returns the subtables of the lookups that kern Latin text, or
 // text of any script.
 func pairLookups(gpos table) (lookups [][]table) {
@@ -72,20 +77,28 @@ func pairLookups(gpos table) (lookups [][]table) {
 	}
 	lang := script.from(script.u16(0)) // the default language's features
 	features, list := gpos.from(gpos.u16(6)), gpos.from(gpos.u16(8))
-	var picked []int
+	var kerns, picked []int
 	for i := range lang.count(lang.u16(4), 6, 2) {
-		rec := features.from(2 + 6*lang.u16(6+2*i))
+		kerns = append(kerns, lang.u16(6+2*i))
+	}
+	slices.Sort(kerns)
+	for _, i := range slices.Compact(kerns) {
+		rec := features.from(2 + 6*i)
 		if string(rec.slice(0, 4)) != "kern" {
 			continue
 		}
 		feature := features.from(rec.u16(4))
+		if len(picked) > maxSubtables {
+			break
+		}
 		for j := range feature.count(feature.u16(2), 4, 2) {
 			picked = append(picked, feature.u16(4+2*j))
 		}
 	}
 	slices.Sort(picked)
+	total := 0
 	for _, i := range slices.Compact(picked) {
-		if i >= list.u16(0) {
+		if i >= list.u16(0) || total > maxSubtables {
 			continue
 		}
 		const pair, extension = 2, 9
@@ -96,8 +109,9 @@ func pairLookups(gpos table) (lookups [][]table) {
 			if kind == extension { // a pointer wide enough for a large table
 				kind, sub = sub.u16(2), sub.from(sub.u32(4))
 			}
-			if kind == pair {
+			if kind == pair && total <= maxSubtables {
 				subs = append(subs, sub)
+				total++
 			}
 		}
 		if len(subs) > 0 {
