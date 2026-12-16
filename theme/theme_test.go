@@ -37,7 +37,7 @@ func TestFacesAndTokens(t *testing.T) {
 func TestMissingFonts(t *testing.T) {
 	th := Light(Fonts{})
 	if th.Type.Body == nil {
-		t.Error("no UI font should fall back to Go Regular")
+		t.Error("no UI font should fall back to the built-in font")
 	}
 	if th.Type.Mono != nil {
 		t.Error("no mono font should leave Mono nil")

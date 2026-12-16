@@ -48,7 +48,7 @@ type Diff struct {
 	// instead of removed lines above added ones.
 	Split bool
 	// Face is the monospaced face lines are drawn in. Nil uses the theme's
-	// Mono face, or Go Mono at 12 points when the theme has none.
+	// Mono face, or the plain built-in one at 12 points when the theme has none.
 	Face *text.Face
 	// Highlight, if set, colours the text of a line for syntax
 	// highlighting. It returns spans in order; text outside them takes the

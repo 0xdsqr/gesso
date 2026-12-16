@@ -8,7 +8,7 @@ import (
 
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
-	"golang.org/x/image/font/gofont/goregular"
+	"github.com/0xdsqr/gesso/internal/plainfont"
 )
 
 const (
@@ -31,8 +31,9 @@ var (
 )
 
 func BenchmarkParseFont(b *testing.B) {
+	data := plainfont.Regular()
 	for b.Loop() {
-		f, err := Parse(goregular.TTF, "Go Regular")
+		f, err := Parse(data, "plain")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -92,9 +93,10 @@ func BenchmarkDrawShortWarm(b *testing.B) {
 }
 
 func BenchmarkDrawShortCold(b *testing.B) {
+	data := plainfont.Regular()
 	c := gfx.NewCanvas(2400, 1600, 2)
 	for b.Loop() {
-		f, _ := Parse(goregular.TTF, "Go Regular")
+		f, _ := Parse(data, "plain")
 		f.Face(13).Draw(c, short, geom.Point{X: 20, Y: 40}, gfx.Hex(0xededef))
 	}
 }

@@ -6,9 +6,8 @@ import (
 	"image/png"
 	"sync"
 
-	"golang.org/x/image/font/sfnt"
-
 	"github.com/0xdsqr/gesso/gfx"
+	"github.com/0xdsqr/gesso/internal/opentype"
 )
 
 const maxColorGlyphs = 512
@@ -19,7 +18,7 @@ type sbixTable struct {
 	strikes []sbixStrike
 	mu      sync.Mutex
 	cache   map[colorKey]*colorGlyph
-	seqs    map[string]sfnt.GlyphIndex
+	seqs    map[string]opentype.GlyphID
 }
 
 type sbixStrike struct {
@@ -28,7 +27,7 @@ type sbixStrike struct {
 }
 
 type colorKey struct {
-	idx    sfnt.GlyphIndex
+	idx    opentype.GlyphID
 	strike int
 }
 
@@ -39,51 +38,27 @@ type colorGlyph struct {
 	strike float32
 }
 
-func parseSbix(data []byte, fontIndex, numGlyphs int) *sbixTable {
-	be := binary.BigEndian
-	base := 0
-	if len(data) >= 12 && string(data[:4]) == "ttcf" {
-		n := int(be.Uint32(data[8:]))
-		if fontIndex >= n || len(data) < 12+4*n {
-			return nil
-		}
-		base = int(be.Uint32(data[12+4*fontIndex:]))
-	}
-	if len(data) < base+12 {
+// parseSbix reads a font's sbix table, of colour glyphs as pictures at a few
+// sizes, the strikes. It returns nil if the font has none.
+func parseSbix(data []byte, numGlyphs int) *sbixTable {
+	if len(data) < 8 {
 		return nil
 	}
-	tables := int(be.Uint16(data[base+4:]))
-	for i := range tables {
-		rec := base + 12 + 16*i
-		if len(data) < rec+16 {
-			return nil
+	be := binary.BigEndian
+	t := &sbixTable{data: data, glyphs: numGlyphs, cache: map[colorKey]*colorGlyph{}}
+	for k := range int(be.Uint32(data[4:])) {
+		p := 8 + 4*k
+		if p+4 > len(data) {
+			break
 		}
-		if string(data[rec:rec+4]) != "sbix" {
-			continue
+		if off := int(be.Uint32(data[p:])); off+4 <= len(data) {
+			t.strikes = append(t.strikes, sbixStrike{ppem: be.Uint16(data[off:]), off: off})
 		}
-		off, n := int(be.Uint32(data[rec+8:])), int(be.Uint32(data[rec+12:]))
-		if off+n > len(data) || n < 8 {
-			return nil
-		}
-		t := &sbixTable{data: data, glyphs: numGlyphs, cache: map[colorKey]*colorGlyph{}}
-		count := int(be.Uint32(data[off+4:]))
-		for k := range count {
-			p := off + 8 + 4*k
-			if p+4 > off+n {
-				break
-			}
-			so := off + int(be.Uint32(data[p:]))
-			if so+4 > len(data) {
-				continue
-			}
-			t.strikes = append(t.strikes, sbixStrike{ppem: be.Uint16(data[so:]), off: so})
-		}
-		if len(t.strikes) == 0 {
-			return nil
-		}
-		return t
 	}
-	return nil
+	if len(t.strikes) == 0 {
+		return nil
+	}
+	return t
 }
 
 func (t *sbixTable) pick(px float32) int {
@@ -104,7 +79,7 @@ func (t *sbixTable) pick(px float32) int {
 	return best
 }
 
-func (t *sbixTable) glyph(idx sfnt.GlyphIndex, px float32) *colorGlyph {
+func (t *sbixTable) glyph(idx opentype.GlyphID, px float32) *colorGlyph {
 	si := t.pick(px)
 	k := colorKey{idx, si}
 	t.mu.Lock()
@@ -120,7 +95,7 @@ func (t *sbixTable) glyph(idx sfnt.GlyphIndex, px float32) *colorGlyph {
 	return g
 }
 
-func (t *sbixTable) load(idx sfnt.GlyphIndex, si, depth int) *colorGlyph {
+func (t *sbixTable) load(idx opentype.GlyphID, si, depth int) *colorGlyph {
 	be := binary.BigEndian
 	s := t.strikes[si]
 	if int(idx) >= t.glyphs || depth > 2 {
@@ -139,7 +114,7 @@ func (t *sbixTable) load(idx sfnt.GlyphIndex, si, depth int) *colorGlyph {
 	switch string(rec[4:8]) {
 	case "dupe":
 		if len(rec) >= 10 {
-			return t.load(sfnt.GlyphIndex(be.Uint16(rec[8:])), si, depth+1)
+			return t.load(opentype.GlyphID(be.Uint16(rec[8:])), si, depth+1)
 		}
 		return nil
 	case "png ":

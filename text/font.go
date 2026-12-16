@@ -5,21 +5,19 @@ import (
 	"os"
 	"sync"
 
-	"golang.org/x/image/font/gofont/gomono"
-	"golang.org/x/image/font/gofont/goregular"
-	"golang.org/x/image/font/sfnt"
+	"github.com/0xdsqr/gesso/internal/opentype"
+	"github.com/0xdsqr/gesso/internal/plainfont"
 )
 
 // Font is a parsed TrueType or OpenType font. A Font may be shared between
 // goroutines.
 type Font struct {
-	sf       *sfnt.Font
+	ot       *opentype.Font
 	name     string
 	data     []byte
 	shared   bool
 	fallback bool
 	color    *sbixTable
-	index    int
 	mu       sync.Mutex
 	faces    map[faceKey]*Face
 }
@@ -34,25 +32,34 @@ type faceKey struct {
 	bold bool
 }
 
-// Parse reads a font from TrueType, OpenType or collection data, using the
-// first font in a collection that has Latin glyphs. name is used in error
-// messages and returned by [Font.Name]. data must not be changed afterwards.
+// Parse reads a font from TrueType, OpenType or collection data. Of a
+// collection it uses the first font with Latin letters, or the first there is
+// if none has them. name is used in error messages and returned by
+// [Font.Name]. data must not be changed afterwards.
 func Parse(data []byte, name string) (*Font, error) {
-	c, err := sfnt.ParseCollection(data)
-	if err != nil {
-		return nil, fmt.Errorf("text: parse %s: %w", name, err)
-	}
-	for i := range c.NumFonts() {
-		f, err := c.Font(i)
+	var found *opentype.Font
+	var failed error
+	for i := range opentype.Count(data) {
+		f, err := opentype.Parse(data, i)
 		if err != nil {
+			failed = err
 			continue
 		}
-		var b sfnt.Buffer
-		if _, err := f.GlyphIndex(&b, 'a'); err == nil {
-			return &Font{sf: f, name: name, index: i, faces: map[faceKey]*Face{}}, nil
+		latin := f.Glyph('a') != 0
+		if found == nil || latin {
+			found = f
+		}
+		if latin {
+			break
 		}
 	}
-	return nil, fmt.Errorf("text: %s: no usable font in file", name)
+	switch {
+	case found != nil:
+		return &Font{ot: found, name: name, faces: map[faceKey]*Face{}}, nil
+	case failed != nil:
+		return nil, fmt.Errorf("text: parse %s: %w", name, failed)
+	}
+	return nil, fmt.Errorf("text: %s: no fonts in the file", name)
 }
 
 // Load memory-maps and parses the font file at path. [Font.Close] unmaps it.
@@ -78,48 +85,48 @@ func (f *Font) Close() error {
 	}
 	data := f.data
 	f.mu.Lock()
-	f.data, f.sf = nil, nil
+	f.data, f.ot = nil, nil
 	clear(f.faces)
 	f.mu.Unlock()
 	return unmapFile(data)
 }
 
-// Fallback returns the bundled Go Regular font, shared by every caller.
+// Fallback returns gesso's own plain font, shared by every caller. It is part
+// of the program, so it is there whatever the system has, and looks the same
+// everywhere. It has Latin letters, punctuation and a few symbols.
 func Fallback() *Font {
-	return sharedFont("goregular", func() *Font { return mustParse(goregular.TTF, "goregular") })
+	return sharedFont("plain", func() *Font { return mustParse(plainfont.Regular(), "gesso plain") })
 }
 
-// FallbackMono returns the bundled Go Mono font, shared by every caller.
+// FallbackMono returns the monospaced version of the [Fallback] font, shared
+// by every caller.
 func FallbackMono() *Font {
-	return sharedFont("gomono", func() *Font { return mustParse(gomono.TTF, "gomono") })
+	return sharedFont("plain mono", func() *Font { return mustParse(plainfont.Mono(), "gesso plain mono") })
 }
 
 // SystemUI returns the platform's interface font, SF on macOS, shared by
 // every caller. The GESSO_FONT environment variable names a font file to use
-// instead. When neither is found it returns the Go Regular font.
+// instead. When neither is found it returns the [Fallback] font.
 func SystemUI() *Font {
 	override := os.Getenv("GESSO_FONT")
-	return sharedFont("ui:"+override, func() *Font {
-		if f := first(override, systemUIPaths); f != nil {
-			return f
-		}
-		return mustParse(goregular.TTF, "goregular")
-	})
+	if f := sharedFont("ui:"+override, func() *Font { return first(override, systemUIPaths) }); f != nil {
+		return f
+	}
+	return Fallback()
 }
 
 // SystemMono returns the platform's monospaced font, SF Mono on macOS, shared
 // by every caller. The GESSO_MONO_FONT environment variable names a font file
-// to use instead. When neither is found it returns the Go Mono font.
+// to use instead. When neither is found it returns the [FallbackMono] font.
 func SystemMono() *Font {
 	override := os.Getenv("GESSO_MONO_FONT")
-	return sharedFont("mono:"+override, func() *Font {
-		if f := first(override, systemMonoPaths); f != nil {
-			return f
-		}
-		return mustParse(gomono.TTF, "gomono")
-	})
+	if f := sharedFont("mono:"+override, func() *Font { return first(override, systemMonoPaths) }); f != nil {
+		return f
+	}
+	return FallbackMono()
 }
 
+// sharedFont returns the font load returns the first time, which may be nil.
 func sharedFont(key string, load func() *Font) *Font {
 	shared.Lock()
 	defer shared.Unlock()
@@ -127,7 +134,9 @@ func sharedFont(key string, load func() *Font) *Font {
 		return f
 	}
 	f := load()
-	f.shared = true
+	if f != nil {
+		f.shared = true
+	}
 	if shared.fonts == nil {
 		shared.fonts = map[string]*Font{}
 	}
@@ -172,7 +181,7 @@ func fallbackFont(i int) *Font {
 		fallbacks.tried[i] = true
 		if f, err := Load(fallbackPaths[i]); err == nil {
 			f.shared, f.fallback = true, true
-			f.color = parseSbix(f.data, f.index, f.sf.NumGlyphs())
+			f.color = parseSbix(f.ot.Table("sbix"), f.ot.NumGlyphs)
 			fallbacks.fonts[i] = f
 		}
 	}

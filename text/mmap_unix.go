@@ -4,8 +4,7 @@ package text
 
 import (
 	"os"
-
-	"golang.org/x/sys/unix"
+	"syscall"
 )
 
 func mapFile(path string) ([]byte, error) {
@@ -21,7 +20,7 @@ func mapFile(path string) ([]byte, error) {
 	if st.Size() == 0 {
 		return nil, os.ErrInvalid
 	}
-	return unix.Mmap(int(f.Fd()), 0, int(st.Size()), unix.PROT_READ, unix.MAP_SHARED)
+	return syscall.Mmap(int(f.Fd()), 0, int(st.Size()), syscall.PROT_READ, syscall.MAP_SHARED)
 }
 
-func unmapFile(data []byte) error { return unix.Munmap(data) }
+func unmapFile(data []byte) error { return syscall.Munmap(data) }

@@ -10,12 +10,12 @@ import (
 
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
-	"golang.org/x/image/font/gofont/goregular"
+	"github.com/0xdsqr/gesso/internal/plainfont"
 )
 
 func face(t *testing.T) *Face {
 	t.Helper()
-	f, err := Parse(goregular.TTF, "goregular")
+	f, err := Parse(plainfont.Regular(), "plain")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func face(t *testing.T) *Face {
 }
 
 func TestParse(t *testing.T) {
-	f, err := Parse(goregular.TTF, "Go")
+	f, err := Parse(plainfont.Regular(), "Go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestParse(t *testing.T) {
 
 func TestLoadAndClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "go.ttf")
-	if err := os.WriteFile(path, goregular.TTF, 0o600); err != nil {
+	if err := os.WriteFile(path, plainfont.Regular(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f, err := Load(path)
@@ -206,9 +206,34 @@ func TestDraw(t *testing.T) {
 	}
 }
 
+// readable reports whether any of the font files with kind in their name is
+// there to be used.
+func readable(paths []string, kind string) bool {
+	for _, p := range paths {
+		if f, err := os.Open(p); err == nil {
+			_ = f.Close()
+			if strings.Contains(p, kind) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestFallbackFontsLoad catches a font that is there but that gesso cannot
+// use, which would only show as characters missing.
+func TestFallbackFontsLoad(t *testing.T) {
+	for i, p := range fallbackPaths {
+		if readable([]string{p}, "") && fallbackFont(i) == nil {
+			_, err := Load(p)
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
 func TestSystemFontFallback(t *testing.T) {
 	fc := SystemUI().Face(13)
-	if fallbackFont(0) == nil {
+	if !readable(fallbackPaths, "") {
 		t.Skip("no system fallback fonts on this machine")
 	}
 	cjk := fc.Measure("日本語")
@@ -225,8 +250,11 @@ func TestSystemFontFallback(t *testing.T) {
 
 func TestEmoji(t *testing.T) {
 	fc := SystemUI().Face(16)
-	if fc.emoji() == nil {
+	if !readable(fallbackPaths, "Emoji") {
 		t.Skip("no colour emoji font on this machine")
+	}
+	if fc.emoji() == nil {
+		t.Fatal("the system's emoji font was not loaded")
 	}
 	for _, s := range []string{"😀", "👍🏽", "🇯🇵", "👩‍💻", "1️⃣", "❤️"} {
 		cs := fc.Carets(s, nil)

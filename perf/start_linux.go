@@ -5,9 +5,9 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
+	"unsafe"
 )
 
 func processStart() (time.Time, error) {
@@ -28,9 +28,10 @@ func processStart() (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
-	var ts unix.Timespec
-	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
-		return time.Time{}, err
+	const clockBoottime = 7 // from linux/time.h
+	var ts syscall.Timespec
+	if _, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, clockBoottime, uintptr(unsafe.Pointer(&ts)), 0); errno != 0 {
+		return time.Time{}, errno
 	}
 	const hz = 100
 	sinceStart := time.Duration(ts.Nano()) - time.Duration(ticks)*time.Second/hz

@@ -5,21 +5,19 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"golang.org/x/image/font/sfnt"
+	"github.com/0xdsqr/gesso/internal/opentype"
 )
 
-func (t *sbixTable) sequences(f *Font) map[string]sfnt.GlyphIndex {
+func (t *sbixTable) sequences(f *Font) map[string]opentype.GlyphID {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.seqs != nil {
 		return t.seqs
 	}
-	t.seqs = map[string]sfnt.GlyphIndex{}
-	var b sfnt.Buffer
-	for i := range f.sf.NumGlyphs() {
-		name, err := f.sf.GlyphName(&b, sfnt.GlyphIndex(i))
-		if err != nil || !strings.HasPrefix(name, "u") {
-			continue
+	t.seqs = map[string]opentype.GlyphID{}
+	f.ot.CustomNames(func(g opentype.GlyphID, name string) bool {
+		if !strings.HasPrefix(name, "u") {
+			return true
 		}
 		head, suffix, _ := strings.Cut(name, ".")
 		codes := strings.Split(head, "_")
@@ -33,14 +31,15 @@ func (t *sbixTable) sequences(f *Font) map[string]sfnt.GlyphIndex {
 			codes[k] = strings.ToUpper(c)
 		}
 		if !ok {
-			continue
+			return true
 		}
 		key := strings.Join(codes, "_")
 		if suffix != "" {
 			key += "." + suffix
 		}
-		t.seqs[key] = sfnt.GlyphIndex(i)
-	}
+		t.seqs[key] = g
+		return true
+	})
 	return t.seqs
 }
 
@@ -76,7 +75,7 @@ func (fc *Face) emoji() *Face {
 	return nil
 }
 
-func (fc *Face) cluster(s string) (*Face, sfnt.GlyphIndex, int) {
+func (fc *Face) cluster(s string) (*Face, opentype.GlyphID, int) {
 	if fc.font.fallback {
 		return nil, 0, 0
 	}
@@ -153,7 +152,7 @@ done:
 		}
 	}
 	if forced && len(codes) == 1 {
-		if idx, err := e.font.sf.GlyphIndex(&e.buf, r0); err == nil && idx != 0 {
+		if idx := e.font.ot.Glyph(r0); idx != 0 {
 			return e, idx, n
 		}
 	}

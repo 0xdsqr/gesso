@@ -3,7 +3,7 @@ package text
 import (
 	"strings"
 
-	"golang.org/x/image/font/sfnt"
+	"github.com/0xdsqr/gesso/internal/opentype"
 )
 
 type wrapKey struct {
@@ -67,7 +67,7 @@ func (fc *Face) Truncate(s string, width float32, ellipsis string) string {
 	}
 	avail := width - fc.Measure(ellipsis)
 	end := 0
-	fc.walk(s, toFixed(fc.size), func(i int, _ *Face, _ sfnt.GlyphIndex, x float32) bool {
+	fc.walk(s, toFixed(fc.size), func(i int, _ *Face, _ opentype.GlyphID, x float32) bool {
 		if x > avail {
 			return false
 		}
@@ -142,7 +142,7 @@ func (fc *Face) wrap(s string, width float32) []string {
 
 func (fc *Face) fitPrefix(s string, width float32) int {
 	end, first := 0, 0
-	fc.walk(s, toFixed(fc.size), func(i int, _ *Face, _ sfnt.GlyphIndex, x float32) bool {
+	fc.walk(s, toFixed(fc.size), func(i int, _ *Face, _ opentype.GlyphID, x float32) bool {
 		if i == 0 || !boundaryAt(s, i) {
 			return x <= width || first == 0
 		}
