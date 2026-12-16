@@ -2,15 +2,15 @@
 
 What gesso does today, and what is planned next. Ticked items are done.
 
-- [x] **Pure Go, no cgo.** Builds with `CGO_ENABLED=0`; macOS is reached at runtime through gesso's own bridge to C and Objective-C, in [internal/objc](../internal/objc).
+- [x] **Pure Go, zero dependencies.** Builds with `CGO_ENABLED=0` and nothing but the standard library. Gesso has its own bridge to C and Objective-C ([internal/objc](../internal/objc)), rasterizer ([internal/raster](../internal/raster)) and font reader ([internal/opentype](../internal/opentype)), and CI fails if `go.mod` requires anything.
 - [x] **Declarative layout.** Rows, columns and stacks with grow, padding, gaps, alignment, clipping and scroll views, rebuilt each frame from plain Go.
 - [x] **Software rendering.** Retina-aware canvas with rounded rectangles, strokes, paths (lines, quadratic and cubic curves, arcs), linear gradients, clipping and image blending.
-- [x] **Text.** The system font (SF on macOS) with Go fonts as fallback, a glyph cache, kerning, bold, and word or preformatted wrapping.
+- [x] **Text.** The system font (SF on macOS) with a plain built-in font as fallback, a glyph cache, kerning, bold, and word or preformatted wrapping.
 - [x] **Input.** Mouse, scroll and keyboard with modifiers; hover and press tracking, clicks and double clicks, cursors, and window dragging.
 - [x] **Text fields.** Single and multi-line editing, word movement, clipboard, and masked entry for secrets.
 - [x] **Animation.** Eased values that ask for frames only while they move, so an idle window draws nothing.
 - [x] **macOS platform.** Windows with a tall title bar, menu commands, frames from the display link, light and dark appearance, clipboard, keychain and the app icon.
-- [x] **Measured.** Benchmarks for every package and a launch benchmark gated at 500 ms in CI, all through Nix.
+- [x] **Measured.** Benchmarks for every package, plus launch, idle and CPU measurements, all run through Nix.
 - [x] **Widgets.** Buttons, checkboxes, switches, sliders, segmented controls, selects, tabs, progress bars and text inputs, drawn from the theme.
 - [x] **Menus and overlays.** Popovers, menus with keyboard navigation, context menus, tooltips and modal dialogs, with soft shadows.
 - [x] **Virtualized lists.** Build and lay out only the rows on screen, so long lists cost the same as short ones.
@@ -34,7 +34,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
 - [ ] **Windows.** Win32 windows, input and clipboard.
 - [ ] **GPU rendering.** An optional Metal backend for large or animated windows.
-- [x] **Documentation and tests.** Doc comments on every exported name, unit tests, and a gallery of examples.
+- [x] **Documentation and tests.** Doc comments on every exported name, unit tests, and sample apps with screenshots drawn from their code.
 - [ ] **A first release.** A stable `v0.1` API with semantic versioning.
 - [ ] **Infinite canvas.** A pannable, zoomable surface that holds tiles and panels, arranged like a tiling window manager inside one window, with pinch and scroll to move around.
 - [x] **Code diff.** Line and word diffs of two texts or a `git diff` patch, shown unified or side by side in a virtualized view with line numbers, word highlights, expandable unchanged lines and a hook for syntax colours.

@@ -1,0 +1,104 @@
+---
+name: gesso
+description: Build native desktop apps in Go with gesso (github.com/0xdsqr/gesso), a pure-Go GUI library with zero dependencies that draws every pixel on the CPU and builds with CGO_ENABLED=0. Use when writing, changing or debugging a gesso interface, and to check the result headlessly by rendering it to PNG.
+---
+
+# Building with gesso
+
+Gesso apps are plain Go. A view function returns a tree of nodes; the root rebuilds it every frame, lays it out, and repaints only what changed. There is no retained widget state to sync: read your state in the view, change it in handlers, and the next frame shows it.
+
+Start from a working example and change it, rather than writing from scratch:
+
+- [`examples`](../../examples/README.md) — one picture per feature with the exact code that drew it (from [`cmd/shots/scenes.go`](../../cmd/shots/scenes.go)).
+- [`examples/chat`](../../examples/chat) — a full app on [`app.Run`](../../app/app.go): sidebar, scrolling thread, composer.
+- [`examples/workbench`](../../examples/workbench) — a dense coding-agent workspace: threads, tool calls, spinners, an inline diff, a composer.
+- [`examples/gallery`](../../examples/gallery) — every widget, overlays, dialogs, drag and drop, gestures.
+
+## The shape of an app
+
+```go
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/0xdsqr/gesso/app"
+	"github.com/0xdsqr/gesso/geom"
+	"github.com/0xdsqr/gesso/ui"
+	"github.com/0xdsqr/gesso/widget"
+)
+
+func view(cx *ui.Ctx) *ui.Node {
+	t := cx.Theme()
+	clicks := ui.State[int](cx, "clicks") // kept across frames by key
+	return ui.Col(
+		ui.Label(fmt.Sprintf("Clicked %d times", *clicks), t.Type.Body, t.Color.TextMuted),
+		widget.Button{Label: "Click me", Kind: widget.Primary}.Node(cx, "button", func() { *clicks++ }),
+	).Gap(t.Space.M).Pad(geom.All(t.Space.XL))
+}
+
+func main() {
+	if err := app.Run(ui.NewRoot(view), app.Options{Title: "Hello", Width: 420, Height: 240}); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+State can also live in your own struct with a method as the view (`ui.NewRoot(s.view)`), as `examples/chat` does. Keep the view fast and free of side effects: it may run more than once per frame.
+
+## Check your work headlessly
+
+Every frame comes from the same CPU renderer with or without a window, so you can look at exactly what the user will see:
+
+- Any program using `app.Run`: `GESSO_PNG=out.png GESSO_APPEARANCE=dark go run .` draws one frame at 2× and exits. Then open the PNG and look at it. Do this after every visual change, in both `light` and `dark`.
+- In tests or tools: `c := app.Render(root, 800, 600, 2)` returns the canvas; `app.SavePNG(path, c)` writes it.
+- Drive input before rendering with `root.Handle(input.Event{...})` and `root.Draw(c)` after each event: `MouseMove` to hover, `MouseDown`/`MouseUp` at a node's centre to click (`root.Find(key).Frame()`), `KeyDown` with `Key` and `Text` to type, `root.Focus(key)` to focus. `cmd/shots/main.go` has a small driver that does this.
+- Unit-test logic with `ui.NewRoot`, a `gfx.NewCanvas`, `root.Draw`, and `root.Find(key)` to assert frames and state. See `ui/helpers_test.go`.
+
+## Layout
+
+- `ui.Col`, `ui.Row`, `ui.Stack` (layers), `ui.Spacer()` (takes free space). Nil children are skipped, so `var badge *ui.Node; if n > 0 { badge = ... }` can go straight into a row.
+- Size: `.W(px)`, `.H(px)`, `.Grow(f)`; unset sizes come from content. `.Gap`, `.Pad(geom.All(v))`, `geom.Sym(vertical, horizontal)`, `geom.Insets{Left: ...}`.
+- `.Align(ui.Center)` aligns children across the main axis. To centre along the main axis, surround with spacers: `ui.Row(ui.Spacer(), child, ui.Spacer())`. `.Center()` only centres the lines of a `Text` node.
+- A child that should shrink to its content but never overflow (a chat bubble): give it a tiny grow such as `.Grow(0.0001)` next to a `Spacer()`.
+- `.ScrollY()` scrolls a column; give it a key. `ui.List(count, rowHeight, row)` virtualizes: only visible rows are built, so 100,000 rows cost the same as 10.
+- `.Offset(dx, dy)` nudges a node visually without changing layout.
+
+## Interaction
+
+- Anything interactive needs `.Key("unique")`: clicks, hover, focus, drag, tooltips, scroll positions and `ui.State` all hang off keys. Keys must be unique among live nodes; build them from IDs (`"row:"+id`), not indexes, when items can move.
+- `.OnClick`, `.OnDoubleClick`, `.OnContextMenu(func(p geom.Point))`, `.OnPointer`, `.OnDrag`, `.OnKey`, `.Shortcut(key, mods, fn)`, `.Tooltip(s)`, `.Focusable()`.
+- `cx.Hovered(key)`, `cx.Pressed(key)`, `cx.Focused(key)`, `cx.FocusVisible(key)` style a node from its state. Only nodes with a handler can be hovered.
+- Drag and drop: `.Draggable(data)` and `.OnDrop(accept, drop)`; `.DragOutFiles(paths...)` / `.DragOutText(s)` let a node be dragged into other apps.
+- Animation: `v := cx.Animate(key, target, 150*time.Millisecond)` returns the eased value and asks for frames only while moving.
+
+## Widgets and overlays
+
+`widget.Button`, `Checkbox`, `Switch`, `Segmented`, `Slider`, `Progress`, `Tabs`, `Select`, `TextInput`, `TextArea`, `Menu`, `Dialog`. Each is a value struct with a `Node(cx, key, ...)` method. Text fields keep their text and selection in a `ui.TextField` that must outlive the frame (a struct field or `ui.State[ui.TextField](cx, key)`).
+
+Overlays: `cx.Overlay(ui.Overlay{Anchor: key, Place: ui.BelowEnd, OnDismiss: close}, build)` for menus and popovers; `widget.Dialog{...}.Show(cx, key, close)` for a modal. Show them while your state says they are open; `OnDismiss` handles Escape and outside clicks.
+
+## Theme
+
+Use tokens from `cx.Theme()`, never literal colours, so light and dark both work: `t.Color.Window/Surface/Raised/Sunken/Border/Divider/Text/TextMuted/TextSubtle/Accent/AccentSoft/Hover/Selected/Success/Warning/Danger`, `t.Type.Small/SmallStrong/Body/Strong/Title/Heading/Mono`, `t.Space.XS..XXL`, `t.Radius.S/M/L`.
+
+## Custom drawing
+
+`ui.Draw(func(c *gfx.Canvas, r geom.Rect) {...})` paints with `gfx` (paths, round rects, gradients, shadows, images). Always add `.Version(v)` with a value that changes when the drawing does (`ui.Mix`, `ui.MixFloat`, `ui.MixColor` build one); without it the node repaints every frame.
+
+## Performance rules
+
+The library is built to be fast on the CPU; keep it that way:
+
+- Don't do work in the view that doesn't depend on state: precompute, cache, or keep it in state.
+- Use `ui.List` for anything long, and `Version` on `Draw` nodes.
+- An idle window should draw nothing: don't call `cx.KeepAnimating()` unless something is really moving.
+- Measure with `nix run .#bench` and `go test -bench` in the package you touch; see `docs/performance.md`.
+
+## Gotchas
+
+- A node without a key can't be hovered, clicked or focused.
+- `Label` is one line, truncated with an ellipsis; `Text` wraps; `.Pre()` keeps spaces.
+- Arabic, Hebrew, Thai and Indic scripts are not shaped yet (see `docs/features.md`).
+- On macOS the program must run on the main goroutine; `app.Run` and `platform.Run` block until quit. Use `platform.Post(fn)` to get back to it from other goroutines, then `win.Invalidate()`.

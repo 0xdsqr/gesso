@@ -1,20 +1,92 @@
-# Gesso
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="" width="120">
+</p>
 
-Gesso is a native GUI framework for Go that draws every pixel itself, so desktop apps build with `CGO_ENABLED=0` and ship as a single binary. It's built to be fast and to scale, from a settings window to a list with 100,000 rows.
+<h1 align="center">Gesso</h1>
+
+<p align="center">
+  Desktop apps in plain Go, drawn pixel by pixel on the CPU.
+</p>
+
+Gesso opens a real macOS window and draws everything inside it itself: text, buttons, menus, shadows, emoji. It has **zero dependencies**: no web view, no cgo, no C compiler, and no module beyond Go's standard library. `go build` gives you a single binary of about 3.5 MB that opens in about a tenth of a second. Linux and Windows are next.
+
+Because all the drawing is ordinary Go, an app doesn't even need a window to run. You, or your coding agent, can save any screen as a PNG, script clicks and typing against it, and check the result.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/images/workbench-dark.png">
+    <img src="examples/images/workbench-light.png" alt="A coding-agent workbench built with gesso: threads across projects, a transcript with tool calls and an inline diff, and a composer" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/images/chat-dark.png">
+    <img src="examples/images/chat-light.png" alt="A messaging app built with gesso" width="49%">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/images/diff-dark.png">
+    <img src="examples/images/diff-light.png" alt="A split code diff built with gesso" width="49%">
+  </picture>
+</p>
+
+```go
+func view(cx *ui.Ctx) *ui.Node {
+	t := cx.Theme()
+	clicks := ui.State[int](cx, "clicks")
+	return ui.Col(
+		ui.Label(fmt.Sprintf("Clicked %d times", *clicks), t.Type.Body, t.Color.TextMuted),
+		widget.Button{Label: "Click me", Kind: widget.Primary}.Node(cx, "button", func() { *clicks++ }),
+	).Gap(t.Space.M).Pad(geom.All(t.Space.XL))
+}
+
+func main() {
+	app.Run(ui.NewRoot(view), app.Options{Title: "Hello", Width: 420, Height: 240})
+}
+```
+
+The view is plain Go, rebuilt every frame from your state. Gesso lays it out, works out which pixels changed, and repaints only those; an idle window draws nothing at all.
+
+## Use it with your agent
+
+Point your coding agent at this repo and the [gesso skill](skills/gesso/SKILL.md). It explains the model, the layout rules and the gotchas, and how to check work headlessly: any app built on [`app.Run`](app/app.go) draws one frame to a file instead of opening a window when `GESSO_PNG` is set.
+
+```sh
+GESSO_PNG=shot.png GESSO_APPEARANCE=dark go run ./examples/chat
+```
+
+> Build me a <thing> with gesso (github.com/0xdsqr/gesso). Follow skills/gesso/SKILL.md, start from examples/chat, and check every change by rendering it with GESSO_PNG.
+
+To install the skill for Claude Code, copy `skills/gesso` into `.claude/skills/` in your project.
+
+## Examples
+
+[**examples**](examples/README.md) has a picture of every feature next to the code that drew it: layout, buttons, controls, text, colour emoji, text fields, input methods, menus, tooltips, dialogs, a 100,000-row list, focus, icons and images, custom drawing, drag and drop, and partial repaint. The apps pictured above are there too, [workbench](examples/workbench), [chat](examples/chat) and [diff](examples/diff), with the interactive [gallery](examples/gallery) of every widget, overlay, native dialog and gesture. Every picture is regenerated with `go run ./cmd/shots`.
+
+## Add it
+
+```sh
+go get github.com/0xdsqr/gesso
+CGO_ENABLED=0 go build ./...
+```
+
+Gesso needs Go 1.26 or later and runs on macOS today; Linux and Windows are next. Nothing else is needed to build: no C compiler, no SDKs, no frameworks to link.
 
 ## Features
 
-- **Pure Go.** No cgo; macOS is reached at runtime through [purego](https://github.com/ebitengine/purego).
+- **Pure Go, zero dependencies.** `go.mod` requires nothing, and CI fails if that changes. Gesso talks to macOS, fills shapes and reads fonts with [its own code](internal).
+- **CPU rendering, built to be fast.** A software rasterizer with partial repaint, glyph caches, and per-window node arenas, so a frame allocates almost nothing.
 - **Declarative layout.** Rows, columns, stacks and scroll views, rebuilt each frame from plain Go.
 - **Widgets.** Buttons, toggles, sliders, selects, tabs, text inputs and text areas, drawn from a light and dark theme.
 - **Menus and overlays.** Popovers, context menus, tooltips and modal dialogs.
-- **Keyboard first.** Focus rings, Tab navigation, shortcuts, and text editing with selection and undo.
+- **Keyboard first.** Focus rings, Tab navigation, shortcuts, input methods, and text editing with selection and undo.
 - **Virtualized lists.** Only the rows on screen are built, so long lists cost the same as short ones.
+- **Drag and drop.** Within the window, in from other apps, and out to them.
 
 See [docs/features.md](docs/features.md) for the full list, including what's planned.
 
 ## Performance
 
-Gesso started as a fun experiment to see whether a pure Go UI could hold its own against established toolkits like [Fyne](https://fyne.io). So far, apps reach their first frame in about 120 ms, a 100,000-row list redraws in under a millisecond, and a window of 120 widgets draws in under 3 ms.
+Gesso started as an experiment to see whether a pure Go UI could hold its own against established toolkits like [Fyne](https://fyne.io). So far, apps reach their first frame in about 120 ms, a 100,000-row list scrolls in under a millisecond a frame, and a window of 120 widgets draws in under 3 ms.
 
-See [docs/performance.md](docs/performance.md) for every benchmark and how to run them.
+See [docs/performance.md](docs/performance.md) for every benchmark, what it costs the CPU, and how to run them.

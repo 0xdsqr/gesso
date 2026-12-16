@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="Gesso">
+  <defs>
+    <filter id="rough" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.045" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <linearGradient id="paint" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b69cff"/>
+      <stop offset="1" stop-color="#7c3aed"/>
+    </linearGradient>
+  </defs>
+  <!-- the canvas: a slab of primer, roughly laid on -->
+  <path filter="url(#rough)" fill="#1c1a24" d="M22 18 C48 12 92 15 136 17 C143 18 146 24 145 32 C143 66 146 102 143 132 C142 140 137 144 129 144 C96 147 58 143 28 145 C20 145 15 140 15 132 C17 98 13 62 16 28 C16 22 18 19 22 18 Z"/>
+  <path filter="url(#rough)" fill="#f4efe6" d="M30 28 C58 24 98 27 128 26 C133 26 135 30 135 35 C133 64 136 96 133 124 C133 130 129 133 123 133 C94 135 60 132 36 134 C30 134 26 131 26 125 C28 96 24 64 27 35 C27 30 28 28 30 28 Z"/>
+  <!-- brush streaks left in the primer -->
+  <g filter="url(#rough)" fill="none" stroke="#e2dacb" stroke-width="3" stroke-linecap="round">
+    <path d="M38 44 C62 41 92 45 124 42"/>
+    <path d="M36 118 C64 121 96 116 122 120"/>
+  </g>
+  <!-- a fat, painted g, with a splash -->
+  <g filter="url(#rough)">
+    <circle cx="76" cy="70" r="20" fill="none" stroke="url(#paint)" stroke-width="15"/>
+    <path d="M96 50 V92 C96 108 86 116 72 116 C64 116 58 113 54 108" fill="none" stroke="url(#paint)" stroke-width="15" stroke-linecap="round"/>
+    <circle cx="116" cy="50" r="5" fill="#8b5cf6"/>
+    <circle cx="124" cy="60" r="2.6" fill="#8b5cf6"/>
+    <circle cx="111" cy="38" r="2" fill="#a78bfa"/>
+  </g>
+  <!-- a few pixels, because every one is drawn by hand -->
+  <rect x="110" y="104" width="7" height="7" rx="1.5" fill="#1c1a24"/>
+  <rect x="119" y="104" width="7" height="7" rx="1.5" fill="#1c1a24" fill-opacity="0.55"/>
+  <rect x="119" y="113" width="7" height="7" rx="1.5" fill="#1c1a24" fill-opacity="0.3"/>
+</svg>
