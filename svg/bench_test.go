@@ -22,7 +22,7 @@ func BenchmarkRasterize(b *testing.B) {
 	ic := MustParse(clock)
 	for b.Loop() {
 		ic.rasters = ic.rasters[:0]
-		ic.raster(32, 32, gfx.Color{})
+		ic.raster(32, 32, 0, 0, 32, 32, gfx.Color{})
 	}
 }
 

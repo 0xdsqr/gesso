@@ -1,6 +1,7 @@
 package svg
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -194,4 +195,55 @@ func TestDrawCachesPerColour(t *testing.T) {
 		t.Errorf("second colour drew %v; the first colour's raster was reused", got)
 	}
 	ic.Draw(c, geom.Rect{}, gfx.Hex(0))
+}
+
+func TestFillRule(t *testing.T) {
+	const square = `M0 0H20V20H0Z M5 5H15V15H5Z`
+	for _, c := range []struct {
+		src  string
+		hole bool
+	}{
+		{`<svg viewBox="0 0 20 20"><path d="` + square + `"/></svg>`, false},
+		{`<svg viewBox="0 0 20 20"><path fill-rule="evenodd" d="` + square + `"/></svg>`, true},
+		{`<svg viewBox="0 0 20 20"><g fill-rule="evenodd"><path d="` + square + `"/></g></svg>`, true},
+		{`<svg viewBox="0 0 20 20"><g style="fill-rule: evenodd"><path fill-rule="nonzero" d="` + square + `"/></g></svg>`, false},
+		{`<svg viewBox="0 0 20 20"><g fill-rule="evenodd"><path fill-rule="inherit" d="` + square + `"/></g></svg>`, true},
+	} {
+		ic := MustParse(c.src)
+		cv := gfx.NewCanvas(20, 20, 1)
+		ic.Draw(cv, geom.Rect{W: 20, H: 20}, gfx.Color{A: 255})
+		centre, ring := cv.Pix[(10*20+10)*4+3], cv.Pix[(10*20+2)*4+3]
+		if ring != 255 || (centre == 0) != c.hole {
+			t.Errorf("%s: centre alpha %d, ring %d, want hole %v", c.src, centre, ring, c.hole)
+		}
+	}
+}
+
+// An icon drawn far larger than the canvas used to be rasterized in full.
+func TestHugeIconRasterizesOnlyWhatShows(t *testing.T) {
+	ic := MustParse(`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/></svg>`)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	c := gfx.NewCanvas(100, 100, 2)
+	ic.Draw(c, geom.Rect{X: -1950, Y: -1950, W: 4000, H: 4000}, gfx.Color{A: 255})
+	runtime.ReadMemStats(&after)
+	if n := after.TotalAlloc - before.TotalAlloc; n > 4<<20 {
+		t.Errorf("drawing allocated %d bytes", n)
+	}
+	if c.Pix[(50*100+50)*4+3] != 255 {
+		t.Error("the middle of the circle is not drawn")
+	}
+	// Its edge, compared with drawing the whole icon at a smaller scale.
+	small := gfx.NewCanvas(60, 60, 1)
+	ic.Draw(small, geom.Rect{X: -1000 + 30, Y: -1000 + 30, W: 2000, H: 2000}, gfx.Color{A: 255})
+	big := gfx.NewCanvas(2100, 2100, 1)
+	ic.Draw(big, geom.Rect{X: 30, Y: 30, W: 2000, H: 2000}, gfx.Color{A: 255})
+	for y := range 60 {
+		for x := range 60 {
+			a, b := small.Pix[(y*60+x)*4+3], big.Pix[((y+1000)*2100+x+1000)*4+3]
+			if d := int(a) - int(b); d < -2 || d > 2 {
+				t.Fatalf("pixel %d,%d: %d drawing what shows, %d drawing all", x, y, a, b)
+			}
+		}
+	}
 }

@@ -2,8 +2,9 @@
 // [gfx.Canvas].
 //
 // It understands paths, rectangles, circles, ellipses, lines, polylines and
-// polygons with solid fills and strokes, opacity, and transforms. Gradients,
-// clip paths, masks, text and CSS stylesheets are ignored.
+// polygons with solid fills and strokes, fill rules, opacity, and
+// transforms. Gradients, clip paths, masks, text and CSS stylesheets are
+// ignored.
 package svg
 
 import (
@@ -31,10 +32,13 @@ type Icon struct {
 	rasters []raster
 }
 
+// raster is the icon drawn w by h pixels in col, or the rw by rh pixels of
+// that from (x, y) when it is much larger than the canvas.
 type raster struct {
-	w, h int
-	col  gfx.Color
-	pix  []byte
+	w, h, x, y float64
+	rw, rh     int
+	col        gfx.Color
+	pix        []byte
 }
 
 type paintKind uint8
@@ -69,6 +73,7 @@ type shape struct {
 	width   float32
 	fillOp  float32
 	strokeO float32
+	evenOdd bool
 }
 
 type style struct {
@@ -76,6 +81,7 @@ type style struct {
 	width            float32
 	opacity          float32
 	fillOp, strokeOp float32
+	evenOdd          bool
 	m                matrix
 }
 
@@ -214,6 +220,14 @@ func inherit(st style, a map[string]string) style {
 	if v, ok := a["stroke-opacity"]; ok {
 		st.strokeOp = parseLen(v)
 	}
+	if v, ok := a["fill-rule"]; ok {
+		switch v {
+		case "evenodd":
+			st.evenOdd = true
+		case "nonzero":
+			st.evenOdd = false
+		}
+	}
 	if v, ok := a["transform"]; ok {
 		st.m = st.m.mul(parseTransform(v))
 	}
@@ -233,7 +247,7 @@ func (ic *Icon) add(st style, segs []seg) {
 			segs[i].pts[k] = st.m.apply(segs[i].pts[k])
 		}
 	}
-	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, width: st.width * st.m.scale(), fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity}
+	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, width: st.width * st.m.scale(), fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd}
 	if sh.width <= 0 {
 		sh.stroke.kind = paintNone
 	}
@@ -437,36 +451,57 @@ func (ic *Icon) Draw(c *gfx.Canvas, r geom.Rect, col gfx.Color) {
 	if r.Empty() || len(ic.shapes) == 0 {
 		return
 	}
-	x := int(math.Round(float64(r.X * c.Scale)))
-	y := int(math.Round(float64(r.Y * c.Scale)))
-	w := int(math.Round(float64(r.MaxX()*c.Scale))) - x
-	h := int(math.Round(float64(r.MaxY()*c.Scale))) - y
-	if w <= 0 || h <= 0 {
+	// The icon's edges in pixels, in float64 so that a huge or far-off one
+	// neither overflows nor loses its place.
+	x := math.Round(float64(r.X * c.Scale))
+	y := math.Round(float64(r.Y * c.Scale))
+	w := math.Round(float64(r.MaxX()*c.Scale)) - x
+	h := math.Round(float64(r.MaxY()*c.Scale)) - y
+	if !(w >= 1 && h >= 1) {
 		return
 	}
-	rs := ic.raster(w, h, col)
+	cl := c.ClipRect()
+	cx0, cy0 := math.Round(float64(cl.X*c.Scale)), math.Round(float64(cl.Y*c.Scale))
+	cx1, cy1 := math.Round(float64(cl.MaxX()*c.Scale)), math.Round(float64(cl.MaxY()*c.Scale))
+	x0, y0 := max(x, cx0), max(y, cy0)
+	x1, y1 := min(x+w, cx1), min(y+h, cy1)
+	if !(x0 < x1 && y0 < y1) {
+		return
+	}
+	// Rasterize the whole icon unless it is much bigger than the canvas; then
+	// only the part inside the clip.
+	rx, ry, rw, rh := 0.0, 0.0, int(w), int(h)
+	ox, oy := int(x), int(y)
+	if w*h > 2*float64(c.Width*c.Height) {
+		rx, ry, rw, rh = x0-x, y0-y, int(x1-x0), int(y1-y0)
+		ox, oy = int(x0), int(y0)
+	}
+	rs := ic.raster(w, h, rx, ry, rw, rh, col)
 	if ic.mono {
-		c.BlendMask(rs.pix, w, h, w, x, y, col)
+		c.BlendMask(rs.pix, rw, rh, rw, ox, oy, col)
 		return
 	}
-	c.BlendImage(&gfx.Canvas{Pix: rs.pix, Width: w, Height: h, Stride: w * 4, Scale: 1}, x, y)
+	c.BlendImage(&gfx.Canvas{Pix: rs.pix, Width: rw, Height: rh, Stride: rw * 4, Scale: 1}, ox, oy)
 }
 
-func (ic *Icon) raster(w, h int, col gfx.Color) *raster {
+func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 	if ic.mono {
 		col = gfx.Color{}
 	}
 	for i := range ic.rasters {
-		if r := &ic.rasters[i]; r.w == w && r.h == h && r.col == col {
+		if r := &ic.rasters[i]; r.w == w && r.h == h && r.x == x && r.y == y && r.rw == rw && r.rh == rh && r.col == col {
 			return r
 		}
 	}
-	c := gfx.NewCanvas(w, h, 1)
-	s := min(float32(w)/ic.vb.W, float32(h)/ic.vb.H)
-	ox := (float32(w) - ic.vb.W*s) / 2
-	oy := (float32(h) - ic.vb.H*s) / 2
+	c := gfx.NewCanvas(rw, rh, 1)
+	s := min(w/float64(ic.vb.W), h/float64(ic.vb.H))
+	ox := (w-float64(ic.vb.W)*s)/2 - x
+	oy := (h-float64(ic.vb.H)*s)/2 - y
 	tr := func(p geom.Point) geom.Point {
-		return geom.Point{X: (p.X-ic.vb.X)*s + ox, Y: (p.Y-ic.vb.Y)*s + oy}
+		return geom.Point{
+			X: float32((float64(p.X)-float64(ic.vb.X))*s + ox),
+			Y: float32((float64(p.Y)-float64(ic.vb.Y))*s + oy),
+		}
 	}
 	white := gfx.Color{R: 255, G: 255, B: 255, A: 255}
 	pick := func(p paint, op float32) gfx.Color {
@@ -482,7 +517,7 @@ func (ic *Icon) raster(w, h int, col gfx.Color) *raster {
 		return out.WithAlpha(float32(out.A) / 255 * op)
 	}
 	for _, sh := range ic.shapes {
-		var p gfx.Path
+		p := gfx.Path{EvenOdd: sh.evenOdd}
 		for _, sg := range sh.segs {
 			switch sg.op {
 			case opMove:
@@ -502,12 +537,12 @@ func (ic *Icon) raster(w, h int, col gfx.Color) *raster {
 			c.FillPath(&p, pick(sh.fill, sh.fillOp))
 		}
 		if sh.stroke.kind != paintNone {
-			c.StrokePath(&p, sh.width*s, pick(sh.stroke, sh.strokeO))
+			c.StrokePath(&p, sh.width*float32(s), pick(sh.stroke, sh.strokeO))
 		}
 	}
 	pix := c.Pix
 	if ic.mono {
-		pix = make([]byte, w*h)
+		pix = make([]byte, rw*rh)
 		for i := range pix {
 			pix[i] = c.Pix[i*4+3]
 		}
@@ -515,6 +550,6 @@ func (ic *Icon) raster(w, h int, col gfx.Color) *raster {
 	if len(ic.rasters) == maxRasters {
 		ic.rasters = ic.rasters[1:]
 	}
-	ic.rasters = append(ic.rasters, raster{w: w, h: h, col: col, pix: pix})
+	ic.rasters = append(ic.rasters, raster{w: w, h: h, x: x, y: y, rw: rw, rh: rh, col: col, pix: pix})
 	return &ic.rasters[len(ic.rasters)-1]
 }
