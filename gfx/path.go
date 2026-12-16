@@ -75,8 +75,8 @@ func (p *Path) Arc(cx, cy, r, a0, a1 float32) {
 }
 
 // ellipseArc adds the arc of an ellipse with radii rx and ry as cubic curves
-// of up to an eighth of a turn each, which stray from it by less than a
-// millionth of the radius.
+// of up to an eighth of a turn each, which stray from it by a few
+// millionths of the radius.
 func (p *Path) ellipseArc(cx, cy, rx, ry, start, sweep float64) {
 	n := max(int(math.Ceil(math.Abs(sweep)/(math.Pi/4))), 1)
 	step := sweep / float64(n)
@@ -366,6 +366,10 @@ func (ps *pathScratch) stroke(pts []geom.Point, closed bool, hw float32) {
 // segment between them is too short to have a direction worth knowing.
 const samePoint = 1.0 / 1024
 
+// maxHalfWidth is where wider lines stop getting wider, to keep its square
+// from overflowing.
+const maxHalfWidth = 1e9
+
 // strokeRun is stroke for finite points, each different from the one before.
 //
 // Walking along the line, the outline is the path hw to the left. At the end
@@ -380,7 +384,9 @@ func (ps *pathScratch) strokeRun(pts []geom.Point, closed bool, hw float32) {
 	// The largest turn that can be drawn as one line: that strays from a
 	// circle by hw (1 - cos turn/2), about hw turn²/8, here a twentieth of a
 	// pixel.
-	ps.turn = min(math.Sqrt(0.4/float64(hw)), math.Pi/4)
+	// However wide the line, a few thousand make a circle.
+	hw = min(hw, maxHalfWidth)
+	ps.turn = min(max(math.Sqrt(0.4/float64(hw)), math.Pi/2048), math.Pi/4)
 	ps.hw, ps.straight = hw, hw*hw*float32(math.Cos(ps.turn))
 	ps.side = ps.side[:0]
 	if len(pts) == 1 {
@@ -402,7 +408,8 @@ func (ps *pathScratch) strokeRun(pts []geom.Point, closed bool, hw float32) {
 // not closed, the half circle round its end.
 func (ps *pathScratch) offset(pts []geom.Point, closed bool, hw float32) {
 	last := len(pts) - 1
-	ns, ls := ps.normals[:0], ps.lengths[:0] // of the segment that starts at each point
+	// The normal and length of the segment that starts at each point.
+	ns, ls := ps.normals[:0], ps.lengths[:0]
 	for i, a := range pts {
 		b := pts[0]
 		if i < last {
@@ -415,14 +422,41 @@ func (ps *pathScratch) offset(pts []geom.Point, closed bool, hw float32) {
 		ns = append(ns, geom.Point{X: (a.Y - b.Y) * k, Y: (b.X - a.X) * k})
 		ls = append(ls, l)
 	}
+	// At the inside of a corner the sides meet some way back along both
+	// segments. One too short for what its two ends take off it would have
+	// its side run backwards, and wind the wrong way. Its length becomes 0.
+	setback := func(a, b geom.Point) float32 { // hw tan(turn/2)
+		cross := a.X*b.Y - a.Y*b.X
+		if cross <= 0 {
+			return 0
+		}
+		return hw * cross / max(hw*hw+a.X*b.X+a.Y*b.Y, 0) // may be infinite
+	}
+	first := float32(0) // at the point the loop is at
+	if closed {
+		first = setback(ns[last], ns[0])
+	}
+	start := first
+	for i := range ns {
+		next := float32(0)
+		if i+1 < len(ns) {
+			next = setback(ns[i], ns[i+1])
+		} else if closed {
+			next = start
+		}
+		if !(first+next < ls[i]) {
+			ls[i] = 0
+		}
+		first = next
+	}
 	ps.normals, ps.lengths = ns, ls
 	if closed {
-		ps.join(pts[0], ns[last], ns[0], min(ls[last], ls[0]))
+		ps.join(pts[0], ns[last], ns[0], ls[last] > 0 && ls[0] > 0)
 	} else {
 		ps.side = append(ps.side, add(pts[0], ns[0]))
 	}
 	for i := 1; i < len(ns); i++ {
-		ps.join(pts[i], ns[i-1], ns[i], min(ls[i-1], ls[i]))
+		ps.join(pts[i], ns[i-1], ns[i], ls[i-1] > 0 && ls[i] > 0)
 	}
 	if !closed {
 		ps.around(pts[last], ns[last-1], math.Pi)
@@ -430,24 +464,25 @@ func (ps *pathScratch) offset(pts []geom.Point, closed bool, hw float32) {
 }
 
 // join appends to side the corner at p, where the line turns from the
-// segment with normal a to the one with normal b, the shorter of which is l
-// long.
-func (ps *pathScratch) join(p, a, b geom.Point, l float32) {
+// segment with normal a to the one with normal b. meets says whether, at the
+// inside of the corner, their sides are long enough to cross.
+func (ps *pathScratch) join(p, a, b geom.Point, meets bool) {
 	hw2 := ps.hw * ps.hw
 	dot, cross := a.X*b.X+a.Y*b.Y, a.X*b.Y-a.Y*b.X
 	switch {
+	case dot < 0 && cross*cross <= 1e-10*hw2*hw2:
+		// Straight back, where rounding decides which side is the inside.
+		ps.around(p, a, math.Pi)
+		ps.side = append(ps.side, add(p, b))
+	case cross > 0 && !meets:
+		// Going by way of p keeps the overlap wound the same way as the rest.
+		ps.side = append(ps.side, add(p, a), p, add(p, b))
 	case dot >= ps.straight:
 		ps.side = append(ps.side, add(p, a), add(p, b))
-	case cross > 0 && hw2*(hw2-dot) < l*l*(hw2+dot):
-		// The inside of the corner. The two sides cross at a+b scaled to
-		// reach both, which is hw tan(turn/2) back along each segment, and
-		// so on them if they are that long.
+	case cross > 0:
+		// The two sides cross at a+b scaled to reach both.
 		k := hw2 / (hw2 + dot)
 		ps.side = append(ps.side, geom.Point{X: p.X + (a.X+b.X)*k, Y: p.Y + (a.Y+b.Y)*k})
-	case cross > 0:
-		// The segments are too short for their sides to meet. Going by way
-		// of p keeps the overlap wound the same way as the rest.
-		ps.side = append(ps.side, add(p, a), p, add(p, b))
 	default:
 		ps.around(p, a, math.Atan2(float64(-cross), float64(dot)))
 		ps.side = append(ps.side, add(p, b))

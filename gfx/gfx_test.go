@@ -2,10 +2,12 @@ package gfx
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -319,4 +321,73 @@ func TestStrokeShape(t *testing.T) {
 	}
 	dot := coverage(func(p *Path) { p.MoveTo(60, 60) }, 10)
 	check("dot", dot, func(x, y float64) bool { return math.Hypot(x-60, y-60) < 5 })
+}
+
+// TestStrokeAnything strokes lines of every kind, many of them wider than
+// they are long, and checks that a pixel is painted if it is within half the
+// width of the line and not if it is further off.
+func TestStrokeAnything(t *testing.T) {
+	const size = 100
+	check := func(name string, width float32, closed bool, pts ...geom.Point) {
+		t.Helper()
+		var p Path
+		p.MoveTo(pts[0].X, pts[0].Y)
+		for _, q := range pts[1:] {
+			p.LineTo(q.X, q.Y)
+		}
+		if closed {
+			p.Close()
+			pts = append(pts, pts[0])
+		}
+		c := NewCanvas(size, size, 1)
+		c.StrokePath(&p, width, Color{A: 255})
+		for i := range size * size {
+			x, y := float64(i%size)+0.5, float64(i/size)+0.5
+			d := math.Inf(1)
+			for k := 1; k < len(pts); k++ {
+				ax, ay := float64(pts[k-1].X), float64(pts[k-1].Y)
+				dx, dy := float64(pts[k].X)-ax, float64(pts[k].Y)-ay
+				u := min(max(((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy), 0), 1)
+				d = min(d, math.Hypot(x-ax-u*dx, y-ay-u*dy))
+			}
+			a, hw := c.Pix[4*i+3], float64(width)/2
+			if d < hw-1 && a < 250 || d > hw+1 && a > 5 {
+				t.Errorf("%s: pixel (%v, %v), %.1f from a line %v wide, has alpha %d", name, x, y, d, width, a)
+				return
+			}
+		}
+	}
+	at := func(x, y float32) geom.Point { return geom.Point{X: x, Y: y} }
+	for i := range 36 {
+		s, c := math.Sincos(float64(i) * math.Pi / 18)
+		end := at(50+25*float32(c), 50+25*float32(s))
+		check(fmt.Sprint("there and back at ", 10*i), 20, false, at(50, 50), end, at(50, 50))
+		check(fmt.Sprint("closed line at ", 10*i), 20, true, at(50, 50), end)
+	}
+	for _, w := range []float32{2, 9, 14, 18, 40} {
+		check("small square", w, true, at(45, 45), at(55, 45), at(55, 55), at(45, 55))
+	}
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for i := range 600 {
+		pts := make([]geom.Point, 3+rnd.IntN(4))
+		for k := range pts {
+			pts[k] = at(25+50*rnd.Float32(), 25+50*rnd.Float32())
+		}
+		check(fmt.Sprint("random line ", i), 2+20*rnd.Float32(), i%2 == 0, pts...)
+	}
+}
+
+func TestStrokeVeryWide(t *testing.T) {
+	for _, w := range []float32{1e5, 1e13, 1e18, 1e30} {
+		c := NewCanvas(20, 20, 1)
+		var p Path
+		p.MoveTo(5, 5)
+		p.LineTo(15, 5)
+		p.LineTo(10, 15)
+		p.Close()
+		c.StrokePath(&p, w, Color{A: 255})
+		if c.Pix[3] != 255 || c.Pix[len(c.Pix)-1] != 255 {
+			t.Errorf("a stroke %g wide leaves corners of alpha %d and %d", w, c.Pix[3], c.Pix[len(c.Pix)-1])
+		}
+	}
 }
