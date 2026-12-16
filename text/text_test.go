@@ -30,7 +30,7 @@ func TestParse(t *testing.T) {
 	if f.Name() != "Go" {
 		t.Errorf("Name = %q", f.Name())
 	}
-	if f.Face(12) != f.Face(12) || f.Face(12) == f.Bold(12) || f.Face(12) == f.Face(13) {
+	if a, b := f.Face(12), f.Face(12); a != b || a == f.Bold(12) || a == f.Face(13) {
 		t.Error("faces are not cached per size and weight")
 	}
 	if _, err := Parse([]byte("not a font"), "junk"); err == nil || !strings.Contains(err.Error(), "junk") {
@@ -313,7 +313,7 @@ func TestTruncateKeepsClustersWhole(t *testing.T) {
 		}
 	}
 	for _, l := range fc.WrapPre("👨‍👩‍👧👨‍👩‍👧👨‍👩‍👧", 10) {
-		if strings.HasPrefix(l, "‍") || strings.HasSuffix(l, "‍") {
+		if strings.HasPrefix(l, "\u200d") || strings.HasSuffix(l, "\u200d") {
 			t.Errorf("WrapPre split a joined emoji: %q", l)
 		}
 	}
@@ -332,5 +332,74 @@ func TestWrapNoBlankTail(t *testing.T) {
 	}
 	if got := []rune("a\ń"); !Boundary(got, 2) {
 		t.Error("no boundary after a newline")
+	}
+}
+
+func TestControlCharacters(t *testing.T) {
+	fc := face(t)
+	for _, s := range []string{"\r", "\x00", "\x01", "\x7f", "\u0085", "\n"} {
+		if w := fc.Measure(s); w != 0 {
+			t.Errorf("%q measures %v, want 0", s, w)
+		}
+	}
+	if a, b := fc.Measure("a\rb"), fc.Measure("ab"); a != b {
+		t.Errorf("a carriage return changed the width from %v to %v", b, a)
+	}
+	c := gfx.NewCanvas(60, 30, 1)
+	c.Clear(gfx.Hex(0xffffff))
+	fc.Draw(c, "\t\r\x01\x7f", geom.Point{X: 2, Y: 20}, gfx.Hex(0x000000))
+	if n := darkPixels(c); n != 0 {
+		t.Errorf("control characters drew %d pixels", n)
+	}
+}
+
+func TestTabs(t *testing.T) {
+	fc := face(t)
+	tab := 4 * fc.Measure(" ")
+	if got := fc.Measure("\t"); got != tab {
+		t.Errorf("a tab measures %v, want four spaces, %v", got, tab)
+	}
+	if got := fc.Measure("\t\t"); got != 2*tab {
+		t.Errorf("two tabs measure %v, want %v", got, 2*tab)
+	}
+	// A tab after text goes to the next stop, not a fixed distance on.
+	x := fc.Measure("x")
+	if got := fc.Measure("x\t"); got != tab || x >= tab {
+		t.Errorf("x then a tab measures %v, want %v", got, tab)
+	}
+	cs := fc.Carets("a\tb", nil)
+	if len(cs) != 4 || cs[1] != fc.Measure("a") || cs[2] != tab || cs[3] != tab+fc.Measure("b") || cs[3] != fc.Measure("a\tb") {
+		t.Errorf("carets of a, tab, b = %v (tab %v)", cs, tab)
+	}
+	if got := fc.WrapPre("\tx", 1000); len(got) != 1 || got[0] != "\tx" {
+		t.Errorf("WrapPre dropped a tab: %q", got)
+	}
+	if got := fc.Wrap("a\tb", 1000); len(got) != 1 || got[0] != "a b" {
+		t.Errorf("Wrap with a tab = %q, want one line \"a b\"", got)
+	}
+}
+
+func TestWrapLineEndings(t *testing.T) {
+	fc := face(t)
+	if got := fc.WrapPre("line one\r\nline two\r\n", 1000); fmt.Sprint(got) != fmt.Sprint([]string{"line one", "line two", ""}) {
+		t.Errorf("WrapPre CRLF = %q", got)
+	}
+	if got := fc.Wrap("one\r\ntwo", 1000); fmt.Sprint(got) != fmt.Sprint([]string{"one", "two"}) {
+		t.Errorf("Wrap CRLF = %q", got)
+	}
+}
+
+func TestWrapKeepsNoBreakSpaces(t *testing.T) {
+	fc := face(t)
+	s := "price 100\u00a0km total"
+	lines := fc.Wrap(s, fc.Measure("price 100")+1)
+	found := false
+	for _, l := range lines {
+		if strings.Contains(l, "100\u00a0km") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("Wrap broke at a no-break space: %q", lines)
 	}
 }

@@ -96,7 +96,10 @@ func (fc *Face) loadMetrics() Metrics {
 	return Metrics{Ascent: fromFixed(m.Ascent), Descent: fromFixed(m.Descent), LineHeight: fromFixed(m.Height)}
 }
 
-// Measure returns the advance width of s in points, including kerning.
+// Measure returns the advance width of s in points, including kerning. A tab
+// advances to the next tab stop, every four spaces from the start of s, and
+// other control characters, such as a carriage return, take no space. Draw
+// and Carets lay text out the same way.
 func (fc *Face) Measure(s string) float32 {
 	if w, ok := fc.widths[s]; ok {
 		return w
@@ -174,6 +177,15 @@ func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, f *Face, idx s
 		if r < 128 && fc.ascii[r] != 0 && (i+1 >= len(s) || s[i+1] < 0xE2) {
 			f, idx = fc, fc.ascii[r]
 		} else {
+			if r == '\t' {
+				if fn != nil && !fn(i, fc, 0, fromFixed(pen)) {
+					break
+				}
+				pen = fc.tabStop(pen, ppem, extra)
+				prev = 0
+				i++
+				continue
+			}
 			if r >= utf8.RuneSelf {
 				r, size = utf8.DecodeRuneInString(s[i:])
 			}
@@ -223,6 +235,22 @@ func (fc *Face) walk(s string, ppem fixed.Int26_6, fn func(i int, f *Face, idx s
 	return fromFixed(pen)
 }
 
+// tabStop returns the first tab stop after pen. Tab stops are every four
+// spaces from the start of the string.
+func (fc *Face) tabStop(pen, ppem, extra fixed.Int26_6) fixed.Int26_6 {
+	tab := 4 * extra
+	if f, idx := fc.lookup(' '); idx != 0 {
+		tab += 4 * f.advance(f.advances(ppem), idx, ppem)
+	}
+	if tab <= 0 {
+		tab = 2 * ppem
+	}
+	if tab <= 0 {
+		return pen
+	}
+	return (pen/tab + 1) * tab
+}
+
 func (fc *Face) lookup(r rune) (*Face, sfnt.GlyphIndex) {
 	if r >= 0 && r < 128 {
 		if idx := fc.ascii[r]; idx != 0 {
@@ -233,7 +261,7 @@ func (fc *Face) lookup(r rune) (*Face, sfnt.GlyphIndex) {
 		return g.face, g.idx
 	}
 	g := fc.resolve(r)
-	if r >= 0 && r < 128 && g.face == fc {
+	if r >= 0 && r < 128 && g.face == fc && g.idx != 0 {
 		fc.ascii[r] = g.idx
 	} else {
 		fc.runes[r] = g

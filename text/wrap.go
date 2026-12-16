@@ -19,13 +19,17 @@ type truncKey struct {
 
 const maxCachedWraps = 1024
 
-// Wrap breaks s into lines no wider than width at spaces, collapsing runs of
-// spaces. Newlines start new lines, and a word wider than width is broken
-// between characters. The result is cached and shared; do not modify it.
+// Wrap breaks s into lines no wider than width at spaces and tabs, collapsing
+// runs of them into one space; other spaces, such as no-break spaces, do not
+// break. Newlines, with or without a carriage return before them, start new
+// lines, and a word wider than width is broken between characters. The
+// result is cached and shared; do not modify it.
 func (fc *Face) Wrap(s string, width float32) []string { return fc.cachedWrap(s, width, false) }
 
-// WrapPre breaks s at newlines and then between characters wherever a line is
-// wider than width, keeping all spaces, as for logs and code. The result is
+// WrapPre breaks s at newlines, dropping a carriage return before each, and
+// then between characters wherever a line is wider than width, keeping all
+// spaces and tabs, as for logs and code. Tabs are kept in the lines and
+// measured and drawn to the next tab stop, as everywhere else. The result is
 // cached and shared; do not modify it.
 func (fc *Face) WrapPre(s string, width float32) []string { return fc.cachedWrap(s, width, true) }
 
@@ -84,6 +88,7 @@ func (fc *Face) wrap(s string, width float32) []string {
 	var lines []string
 	space := fc.Measure(" ")
 	for para := range strings.SplitSeq(s, "\n") {
+		para = strings.TrimSuffix(para, "\r")
 		var line strings.Builder
 		var w float32
 		flush := func() {
@@ -91,7 +96,23 @@ func (fc *Face) wrap(s string, width float32) []string {
 			line.Reset()
 			w = 0
 		}
-		for _, word := range strings.Fields(para) {
+		for {
+			// Words are separated by spaces and tabs only, so a no-break
+			// space keeps its neighbours together.
+			i := 0
+			for i < len(para) && (para[i] == ' ' || para[i] == '\t') {
+				i++
+			}
+			para = para[i:]
+			if para == "" {
+				break
+			}
+			i = 0
+			for i < len(para) && para[i] != ' ' && para[i] != '\t' {
+				i++
+			}
+			word := para[:i]
+			para = para[i:]
 			ww := fc.Measure(word)
 			if line.Len() > 0 && w+space+ww <= width {
 				line.WriteByte(' ')
@@ -146,6 +167,7 @@ func (fc *Face) fitPrefix(s string, width float32) int {
 func (fc *Face) wrapPre(s string, width float32) []string {
 	var lines []string
 	for l := range strings.SplitSeq(s, "\n") {
+		l = strings.TrimSuffix(l, "\r")
 		for fc.Measure(l) > width {
 			n := fc.fitPrefix(l, width)
 			if n >= len(l) {

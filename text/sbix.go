@@ -155,9 +155,11 @@ func (t *sbixTable) load(idx sfnt.GlyphIndex, si, depth int) *colorGlyph {
 	return &colorGlyph{img: img, w: w, h: h, ox: float32(ox), oy: float32(oy), strike: float32(s.ppem)}
 }
 
+// ignorable reports whether r is drawn as nothing: a control character,
+// variation selector, zero-width or invisible formatting character.
 func ignorable(r rune) bool {
 	switch {
-	case r >= 0xFE00 && r <= 0xFE0F, r >= 0x200B && r <= 0x200F, r >= 0x2060 && r <= 0x2064,
+	case r < 0x20 || r >= 0x7F && r < 0xA0, r >= 0xFE00 && r <= 0xFE0F, r >= 0x200B && r <= 0x200F, r >= 0x2060 && r <= 0x2064,
 		r == 0xFEFF, r >= 0xE0000 && r <= 0xE0FFF, r == 0x00AD:
 		return true
 	}

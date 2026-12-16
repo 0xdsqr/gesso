@@ -27,6 +27,7 @@ var (
 	sinkLines  []string
 	sinkFont   *Font
 	sinkString string
+	sinkInt    int
 )
 
 func BenchmarkParseFont(b *testing.B) {
@@ -170,4 +171,24 @@ func BenchmarkTruncate(b *testing.B) {
 	for b.Loop() {
 		sinkString = fc.Truncate(paragraph, 200, "…")
 	}
+}
+
+func benchmarkBoundary(b *testing.B, s string) {
+	rs := []rune(s)
+	b.SetBytes(int64(len(rs)))
+	for b.Loop() {
+		n := 0
+		for i := 0; i <= len(rs); i++ {
+			if Boundary(rs, i) {
+				n++
+			}
+		}
+		sinkInt = n
+	}
+}
+
+func BenchmarkBoundaryLatin(b *testing.B) { benchmarkBoundary(b, paragraph) }
+
+func BenchmarkBoundaryMixed(b *testing.B) {
+	benchmarkBoundary(b, "Hello 👩‍💻 world 🇯🇵🇺🇸 नमस्ते क्षत्रिय 한국어 กำลัง ｶﾞ é̈ 1️⃣ ❤️ done.")
 }
