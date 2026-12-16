@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Kind is what a [Line] of a hunk is.
@@ -25,11 +26,17 @@ type Line struct {
 	// Old and New are the line's numbers in the old and new texts, from 1,
 	// or 0 on the side the line is not in.
 	Old, New int
-	// Text is the line without its line ending.
+	// Text is the line without its line feed. A carriage return before the
+	// line feed is kept, so a change of line endings is a change of text.
 	Text string
+	// NoNewline is set on the last line of a text that does not end with a
+	// line feed, which a unified diff marks with "\ No newline at end of
+	// file". On a context line it holds for both texts.
+	NoNewline bool
 	// Changed are the parts of Text that differ from the line it replaced
 	// or was replaced by, for a removed or added line paired with one on the
-	// other side. It is nil when the pair has too little in common.
+	// other side. It is nil when the pair has too little in common, or when
+	// either line is longer than 16 KiB, as in minified files.
 	Changed []Range
 }
 
@@ -99,10 +106,24 @@ type File struct {
 	Added, Removed int
 	// Binary is set for a binary file, which has no hunks.
 	Binary bool
+	// Combined is set for a combined diff of a merge (diff --cc), whose
+	// @@@ hunks [Parse] does not read, so it has none.
+	Combined bool
 
-	old    []string
-	hasOld bool
+	old     []string
+	hasOld  bool
+	oldNoNL bool
+	version uint64
 }
+
+// Version counts the changes made to the file through [File.SetOld] and
+// [File.Touch]. A view showing the file compares it with the version it last
+// drew to know when to rebuild.
+func (f *File) Version() uint64 { return f.version }
+
+// Touch records that the file was changed in place, such as by editing its
+// Hunks, so views showing it rebuild.
+func (f *File) Touch() { f.version++ }
 
 // Gap is a run of unchanged lines between hunks, or before the first or
 // after the last.
@@ -146,16 +167,24 @@ func (f *File) Unchanged(g Gap) []Line {
 	for i := range out {
 		out[i] = Line{Kind: Context, Old: g.Old + i, New: g.New + i, Text: f.old[g.Old-1+i]}
 	}
+	if f.oldNoNL && g.Old-1+g.Count == len(f.old) {
+		out[len(out)-1].NoNewline = true
+	}
 	return out
 }
 
 // SetOld gives a parsed file its old text, so the unchanged lines between
-// its hunks can be shown. [Compare] sets it already.
-func (f *File) SetOld(text string) { f.old, f.hasOld = SplitLines(text), true }
+// its hunks can be shown, and advances its [File.Version]. [Compare] sets it
+// already.
+func (f *File) SetOld(text string) {
+	f.old, f.hasOld, f.oldNoNL = SplitLines(text), true, !endsLine(text)
+	f.version++
+}
 
-// SplitLines splits s into lines without their line endings. A final line
-// ending does not start another line, and a carriage return before a line
-// feed is dropped.
+// SplitLines splits s into lines at each line feed, without the line feed.
+// A final line feed does not start another line. Carriage returns are kept,
+// so a line of a CRLF text ends with one; lines with different endings are
+// different lines, as git compares them.
 func SplitLines(s string) []string {
 	if s == "" {
 		return nil
@@ -167,15 +196,15 @@ func SplitLines(s string) []string {
 			lines = append(lines, s)
 			break
 		}
-		l := s[:i]
-		if n := len(l); n > 0 && l[n-1] == '\r' {
-			l = l[:n-1]
-		}
-		lines = append(lines, l)
+		lines = append(lines, s[:i])
 		s = s[i+1:]
 	}
 	return lines
 }
+
+// endsLine reports whether s is empty or ends with a line feed, so that its
+// last line is complete.
+func endsLine(s string) bool { return s == "" || s[len(s)-1] == '\n' }
 
 // DefaultContext is the number of unchanged lines [Compare] keeps around
 // each change when given a negative context, as git does.
@@ -184,14 +213,33 @@ const DefaultContext = 3
 // Compare diffs two versions of a text line by line and returns them as a
 // [File] with context unchanged lines around each change; hunks closer than
 // twice that merge into one. A negative context means [DefaultContext].
-// Changed line pairs get word highlights.
+// Changed line pairs get word highlights. A last line without a line feed
+// differs from the same line with one, so adding or removing the final
+// newline, or changing CRLF line endings to LF, shows as a change.
 func Compare(old, new string, context int) *File {
 	if context < 0 {
 		context = DefaultContext
 	}
 	a, b := SplitLines(old), SplitLines(new)
-	f := &File{old: a, hasOld: true}
-	es := Edits(a, b)
+	aNL, bNL := endsLine(old), endsLine(new)
+	f := &File{old: a, hasOld: true, oldNoNL: !aNL}
+	ia, ib, n := intern(a, b)
+	// A last line without a line feed matches only the other text's last
+	// line, and only when that one has no line feed either.
+	la, lb := len(ia)-1, len(ib)-1
+	switch {
+	case !aNL && !bNL && a[la] == b[lb]:
+		ia[la], ib[lb] = n, n
+	default:
+		if !aNL {
+			ia[la] = n
+		}
+		if !bNL {
+			ib[lb] = n + 1
+		}
+	}
+	es := script(ia, ib)
+	noNL := func(k, last int, nl bool) bool { return !nl && k == last }
 	sec, scanned := "", 0
 	for i := 0; i < len(es); i++ {
 		if es[i].Op == Equal {
@@ -205,20 +253,20 @@ func Compare(old, new string, context int) *File {
 		sec, scanned = section(a, h.OldStart-1, scanned, sec)
 		h.Section = sec
 		for k := es[i].A - lead; k < es[i].A; k++ {
-			h.Lines = append(h.Lines, Line{Kind: Context, Old: k + 1, New: k - es[i].A + es[i].B + 1, Text: a[k]})
+			h.Lines = append(h.Lines, Line{Kind: Context, Old: k + 1, New: k - es[i].A + es[i].B + 1, Text: a[k], NoNewline: noNL(k, la, aNL)})
 		}
 		for ; i < len(es); i++ {
 			e := es[i]
 			if e.Op == Delete {
 				for k := e.A; k < e.A+e.N; k++ {
-					h.Lines = append(h.Lines, Line{Kind: Removed, Old: k + 1, Text: a[k]})
+					h.Lines = append(h.Lines, Line{Kind: Removed, Old: k + 1, Text: a[k], NoNewline: noNL(k, la, aNL)})
 				}
 				f.Removed += e.N
 				continue
 			}
 			if e.Op == Insert {
 				for k := e.B; k < e.B+e.N; k++ {
-					h.Lines = append(h.Lines, Line{Kind: Added, New: k + 1, Text: b[k]})
+					h.Lines = append(h.Lines, Line{Kind: Added, New: k + 1, Text: b[k], NoNewline: noNL(k, lb, bNL)})
 				}
 				f.Added += e.N
 				continue
@@ -229,7 +277,8 @@ func Compare(old, new string, context int) *File {
 				keep = min(e.N, context)
 			}
 			for k := range keep {
-				h.Lines = append(h.Lines, Line{Kind: Context, Old: e.A + k + 1, New: e.B + k + 1, Text: a[e.A+k]})
+				o := e.A + k
+				h.Lines = append(h.Lines, Line{Kind: Context, Old: o + 1, New: e.B + k + 1, Text: a[o], NoNewline: noNL(o, la, aNL)})
 			}
 			if keep < e.N || last {
 				break
@@ -242,6 +291,10 @@ func Compare(old, new string, context int) *File {
 	return f
 }
 
+// maxSection is the most bytes of a line [Compare] keeps as a hunk's
+// section, as git does.
+const maxSection = 80
+
 // section finds the nearest line before line index at (from 0) that starts
 // with a letter, underscore or dollar sign, as git does for the text after
 // a hunk's @@. It scans back only to stop, where the previous search ended,
@@ -250,15 +303,29 @@ func section(a []string, at, stop int, prev string) (string, int) {
 	for k := at - 1; k >= stop; k-- {
 		if l := a[k]; l != "" {
 			if c := l[0]; c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
-				if len(l) > 80 {
-					l = l[:80]
-				}
-				return l, max(at, stop)
+				return sectionText(l), max(at, stop)
 			}
 		}
 	}
 	return prev, max(at, stop)
 }
+
+// sectionText cuts l to at most maxSection bytes, backing off to the start
+// of a rune, and drops spaces and carriage returns from its end, as git
+// does and as [Parse] reads a hunk header back.
+func sectionText(l string) string {
+	if len(l) > maxSection {
+		n := maxSection
+		for n > 0 && !utf8.RuneStart(l[n]) {
+			n--
+		}
+		l = l[:n]
+	}
+	return strings.TrimRight(l, sectionSpace)
+}
+
+// sectionSpace are the bytes trimmed from the end of a hunk's section.
+const sectionSpace = " \t\r\v\f"
 
 // count sets the hunk's line counts from its lines and, for a side with no
 // lines, moves its start to the line before, as unified diffs write it.
@@ -283,6 +350,10 @@ func (h *Hunk) count() {
 	}
 }
 
+// maxWordLine is the longest line in bytes that gets word highlights. A
+// line of a megabyte would take seconds to compare word by word.
+const maxWordLine = 16 << 10
+
 // pairWords pairs the removed and added lines of each change block in
 // order, as a side-by-side view shows them, and sets their word highlights.
 func pairWords(lines []Line) {
@@ -305,7 +376,9 @@ func pairWords(lines []Line) {
 		}
 		for k := range min(len(rem), len(add)) {
 			r, a := &lines[rem[k]], &lines[add[k]]
-			r.Changed, a.Changed = Words(r.Text, a.Text)
+			if len(r.Text) <= maxWordLine && len(a.Text) <= maxWordLine {
+				r.Changed, a.Changed = Words(r.Text, a.Text)
+			}
 		}
 		i = j
 	}
@@ -316,7 +389,8 @@ func pairWords(lines []Line) {
 var ErrMismatch = errors.New("diff: text does not match the hunk")
 
 // Apply applies the file's hunks to the lines of its old text and returns
-// the lines of the new text.
+// the lines of the new text. Lines are as [SplitLines] gives them; whether
+// the texts end with a line feed is not checked.
 func (f *File) Apply(old []string) ([]string, error) {
 	out := make([]string, 0, len(old)+f.Added-f.Removed)
 	at := 0
@@ -346,22 +420,47 @@ func (f *File) Apply(old []string) ([]string, error) {
 	return append(out, old[at:]...), nil
 }
 
+// needsQuotes reports whether a path must be quoted in a diff header.
+func needsQuotes(p string) bool {
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c < ' ' || c == 0x7f || c == '"' || c == '\\' {
+			return true
+		}
+	}
+	return false
+}
+
+// noNewline is the line a unified diff puts after a line that has no line
+// feed.
+const noNewline = "\\ No newline at end of file"
+
 // String returns the file as a unified diff, with --- and +++ headers and
-// its hunks, as [Parse] reads it.
+// its hunks, as [Parse] reads it and git apply accepts it. Names get git's
+// a/ and b/ prefixes, and are quoted when they hold control characters,
+// quotes or backslashes. An empty name is /dev/null; when both names are
+// empty, as for a [Compare] result nobody has named, the headers read
+// "--- a" and "+++ b", as diff -u a b writes them.
 func (f *File) String() string {
 	var b strings.Builder
 	side := func(prefix, dir, name string) {
 		b.WriteString(prefix)
-		if name == "" {
+		switch {
+		case name == "":
 			b.WriteString("/dev/null")
-		} else {
+		case needsQuotes(name):
+			b.WriteString(strconv.Quote(dir + name))
+		default:
 			b.WriteString(dir)
 			b.WriteString(name)
 		}
 		b.WriteByte('\n')
 	}
-	side("--- ", "a/", f.OldName)
-	side("+++ ", "b/", f.NewName)
+	if f.OldName == "" && f.NewName == "" {
+		b.WriteString("--- a\n+++ b\n")
+	} else {
+		side("--- ", "a/", f.OldName)
+		side("+++ ", "b/", f.NewName)
+	}
 	for i := range f.Hunks {
 		h := &f.Hunks[i]
 		b.WriteString(h.Header())
@@ -370,6 +469,10 @@ func (f *File) String() string {
 			b.WriteByte(" -+"[l.Kind])
 			b.WriteString(l.Text)
 			b.WriteByte('\n')
+			if l.NoNewline {
+				b.WriteString(noNewline)
+				b.WriteByte('\n')
+			}
 		}
 	}
 	return b.String()

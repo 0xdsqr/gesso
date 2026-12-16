@@ -241,13 +241,154 @@ func TestDiffNilAndEmpty(t *testing.T) {
 }
 
 func TestDiffText(t *testing.T) {
-	if _, cols := advance("\tab", 0, 3, 0, 100); cols != tabWidth+2 {
+	if _, cols := advance("\tab", 0, 3, 0, 100, false); cols != tabWidth+2 {
 		t.Errorf("tab then two letters = %d columns", cols)
 	}
-	if _, cols := advance("日本", 0, 6, 0, 100); cols != 4 {
+	if _, cols := advance("日本", 0, 6, 0, 100, false); cols != 4 {
 		t.Errorf("two wide characters = %d columns", cols)
 	}
-	if at, _ := advance(strings.Repeat("x", 1000), 0, 1000, 0, 10); at > 12 {
+	if at, _ := advance(strings.Repeat("x", 1000), 0, 1000, 0, 10, false); at > 12 {
 		t.Errorf("advance walked to %d past its limit", at)
+	}
+}
+
+// showDiff draws d in a small window and returns the app, which draws f
+// again on each frame, and its view.
+func showDiff(d *Diff) (*app, *diffView) {
+	var v *diffView
+	a := newApp(func(cx *ui.Ctx) *ui.Node {
+		v = ui.State[diffView](cx, "diff")
+		return ui.Col(d.Node(cx, "diff").Grow(1))
+	})
+	return a, v
+}
+
+func TestDiffSeesFileChanges(t *testing.T) {
+	files, err := diff.Parse("--- a/x\n+++ b/x\n@@ -3,3 +3,3 @@\n c\n-d\n+D\n e\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := files[0]
+	a, v := showDiff(&Diff{File: f})
+	if a.r.Find("diff:gap:0") != nil {
+		t.Fatal("a gap with unknown text is clickable")
+	}
+	f.SetOld("a\nb\nc\nd\ne\nf\ng\nh\n")
+	a.r.Draw(a.c)
+	if a.r.Find("diff:gap:0") == nil || a.r.Find("diff:gap:1") == nil {
+		t.Fatal("the gaps are not clickable after SetOld")
+	}
+	a.click("diff:gap:1")
+	if got := len(v.rows); got != 8 {
+		t.Fatalf("expanding the end gives %d rows, want 8", got)
+	}
+	// A shorter old text leaves fewer lines than were expanded.
+	f.SetOld("a\nb\nc\nd\ne\nf\n")
+	a.r.Draw(a.c)
+	if got := len(v.rows); got != 6 {
+		t.Errorf("a shorter old text gives %d rows, want 6", got)
+	}
+	f.Hunks[0].Lines = f.Hunks[0].Lines[:3]
+	f.Touch()
+	a.r.Draw(a.c)
+	if got := len(v.rows); got != 5 {
+		t.Errorf("after Touch there are %d rows, want 5", got)
+	}
+}
+
+func TestDiffKeepsHighlights(t *testing.T) {
+	calls := 0
+	var col gfx.Color
+	d := &Diff{File: diff.Compare("one\ntwo\nsix\n", "one\nten\nsix\n", 3)}
+	d.Highlight = func(s string) []Span {
+		calls++
+		return []Span{{Start: 0, End: len(s), Color: col}}
+	}
+	for _, split := range []bool{false, true} {
+		d.Split, calls, col = split, 0, gfx.Hex(0xff0000)
+		a, _ := showDiff(d)
+		if calls != 4 {
+			t.Errorf("split %v: Highlight ran %d times for 4 lines", split, calls)
+		}
+		a.r.Draw(a.c)
+		if calls != 4 || !a.c.Damage.Empty() {
+			t.Errorf("split %v: an idle frame highlighted again (%d calls) or repainted %v", split, calls, a.c.Damage)
+		}
+		col = gfx.Hex(0x00ff00)
+		d.HighlightKey++
+		a.r.Draw(a.c)
+		if calls != 8 || a.c.Damage.Empty() {
+			t.Errorf("split %v: a new key gave %d calls, damage %v", split, calls, a.c.Damage)
+		}
+		d.File.Touch()
+		a.r.Draw(a.c)
+		if calls != 12 {
+			t.Errorf("split %v: rebuilt rows gave %d calls, want 12", split, calls)
+		}
+	}
+}
+
+func TestDiffColumns(t *testing.T) {
+	for _, tt := range []struct {
+		s    string
+		cr   bool
+		cols int
+	}{
+		{"e\u0301x", false, 2},
+		{"👨‍👩‍👧", false, 2},
+		{"❤️", false, 2},
+		{"👍🏻", false, 2},
+		{"🇩🇪🇫🇷", false, 4},
+		{"a\u200bb", false, 2},
+		{"\u0301", false, 0},
+		{"क्षि", false, 2},
+		{"각", false, 2},
+		{"\u1100\u1161\u11a8", false, 2},
+		{"🤷🏽‍♂️x", false, 3},
+		{"\x00a\x7f", false, 5},
+		{"a\rb\r", false, 4},
+		{"a\rb\r", true, 6},
+		{"\xffa", false, 2},
+	} {
+		at, cols := advance(tt.s, 0, len(tt.s), 0, 100, tt.cr)
+		if at != len(tt.s) || cols != tt.cols {
+			t.Errorf("%q with cr %v = %d columns to byte %d, want %d to %d", tt.s, tt.cr, cols, at, tt.cols, len(tt.s))
+		}
+	}
+	// What is drawn must agree with what the highlights measure.
+	face := monoFace(&Diff{}, theme.Light(theme.Fallback()))
+	p := diffPaint{lk: lookFor(theme.Light(theme.Fallback())), m: metricsFor(face, 2), cr: true}
+	s := "\tcafe\u0301 👨‍👩‍👧\x01 世界\r"
+	_, want := advance(s, 0, len(s), 0, 100, true)
+	if got, cut := p.text(gfx.NewCanvas(600, 40, 1), 0, 20, s, nil, 100); got != want || cut {
+		t.Errorf("text reached column %d, cut %v; advance says %d", got, cut, want)
+	}
+}
+
+func TestDiffLineEndings(t *testing.T) {
+	for _, tt := range []struct {
+		name, old, new string
+		cr             bool
+	}{
+		{"converted", "a\r\nb\r\n", "a\nb\n", true},
+		{"all CRLF", "a\r\nb\r\n", "a\r\nc\r\n", false},
+		{"CRLF with no last ending", "a\r\nb", "c\r\nb", false},
+		{"all LF", "a\n", "b\n", false},
+	} {
+		_, v := showDiff(&Diff{File: diff.Compare(tt.old, tt.new, 3)})
+		if v.showCR != tt.cr {
+			t.Errorf("%s: showCR = %v", tt.name, v.showCR)
+		}
+	}
+	// The missing line feed is drawn: the removed line differs from the same
+	// line with nothing after it.
+	with := diff.Compare("a", "a\n", 3)
+	a, _ := showDiff(&Diff{File: with})
+	with.Hunks[0].Lines[0].NoNewline = false
+	with.Touch()
+	before := append([]byte(nil), a.c.Pix...)
+	a.r.Draw(a.c)
+	if string(before) == string(a.c.Pix) {
+		t.Error("a missing final line feed leaves no mark")
 	}
 }

@@ -308,3 +308,24 @@ func BenchmarkDiffIdle50000(b *testing.B) {
 		r.Draw(c)
 	}
 }
+
+// BenchmarkDiffIdleHighlight50000 draws unchanged frames with a highlighter
+// that allocates, which must not run again.
+func BenchmarkDiffIdleHighlight50000(b *testing.B) {
+	f := fixture(50_000, 50, 1<<30)
+	hl := func(s string) []Span {
+		var out []Span
+		for i := 0; i+4 <= len(s); i += 6 {
+			out = append(out, Span{Start: i, End: i + 4})
+		}
+		return out
+	}
+	r := ui.NewRoot(func(cx *ui.Ctx) *ui.Node {
+		return ui.Col(Diff{File: f, Highlight: hl}.Node(cx, "diff").Grow(1))
+	})
+	c := gfx.NewCanvas(2400, 1600, 2)
+	r.Draw(c)
+	for b.Loop() {
+		r.Draw(c)
+	}
+}

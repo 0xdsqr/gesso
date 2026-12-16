@@ -53,16 +53,16 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		statBar(t, f.Added, f.Removed),
 	).H(40).Gap(t.Space.S).Align(ui.Center).Pad(geom.Sym(0, t.Space.L)).Bg(c.Surface)
 
-	syntax := &s.syntax[0]
+	look := 0
 	if t.Dark {
-		syntax = &s.syntax[1]
+		look = 1
 	}
 	return ui.Col(
 		title,
 		ui.Col().H(1).Bg(c.Border),
 		header,
 		ui.Col().H(1).Bg(c.Divider),
-		widget.Diff{File: f, Split: s.split, Highlight: syntax.highlight}.Node(cx, "diff").Grow(1),
+		widget.Diff{File: f, Split: s.split, Highlight: s.syntax[look].highlight, HighlightKey: uint64(look)}.Node(cx, "diff").Grow(1),
 	)
 }
 

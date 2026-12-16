@@ -31,13 +31,14 @@ type Edit struct {
 // them, and very different inputs fall back to a good rather than a minimal
 // script so the cost stays near linear.
 func Edits(a, b []string) []Edit {
-	ia, ib := intern(a, b)
+	ia, ib, _ := intern(a, b)
 	return script(ia, ib)
 }
 
 // intern maps each distinct line to a small integer, so the search compares
-// integers instead of strings.
-func intern(a, b []string) ([]int32, []int32) {
+// integers instead of strings. It also returns the number of distinct
+// lines, the first id not used.
+func intern(a, b []string) ([]int32, []int32, int32) {
 	ids := make(map[string]int32, len(a))
 	ia, ib := make([]int32, len(a)), make([]int32, len(b))
 	for i, s := range a {
@@ -56,7 +57,7 @@ func intern(a, b []string) ([]int32, []int32) {
 		}
 		ib[i] = id
 	}
-	return ia, ib
+	return ia, ib, int32(len(ids))
 }
 
 // script diffs two sequences of ids and returns the edit runs.

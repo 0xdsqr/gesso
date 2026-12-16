@@ -3,6 +3,8 @@ package widget
 import (
 	"math"
 	"strconv"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 	"unsafe"
 
@@ -26,6 +28,19 @@ import (
 // Long lines are cut off at the edge rather than wrapped. Clicking the list
 // gives it focus, and the arrow keys, Page Up, Page Down, Home and End then
 // scroll it.
+//
+// Text is laid out on a grid of the face's character width: wide East Asian
+// characters and emoji take two columns, combining marks and other
+// zero-width characters none, and a character made of several code points
+// is drawn as one. Control characters show as ^X in a muted colour. The
+// carriage returns ending the lines of a CRLF file are hidden unless the
+// diff mixes line endings, where they show as ^M; a last line without a
+// line feed ends with a small no-entry mark.
+//
+// The rows are rebuilt when File, Split or the expanded lines change, or
+// when the file's [diff.File.Version] does, as [diff.File.SetOld] makes it.
+// A program that edits a File in place calls [diff.File.Touch] so the view
+// sees it.
 type Diff struct {
 	// File is the diff to show.
 	File *diff.File
@@ -36,10 +51,15 @@ type Diff struct {
 	// Mono face, or Go Mono at 12 points when the theme has none.
 	Face *text.Face
 	// Highlight, if set, colours the text of a line for syntax
-	// highlighting. It is called with each line on screen every frame, so it
-	// should be quick, and returns spans in order; text outside them takes
-	// the theme's text colour.
+	// highlighting. It returns spans in order; text outside them takes the
+	// theme's text colour. It is called for a line when it first comes on
+	// screen, and its spans are kept with the rows and reused on later
+	// frames, until the rows are rebuilt or HighlightKey changes.
 	Highlight func(line string) []Span
+	// HighlightKey names what Highlight does. Change it whenever Highlight
+	// would colour lines differently, such as for a new theme or language,
+	// so the kept spans are thrown away and lines are highlighted again.
+	HighlightKey uint64
 }
 
 // Span colours the bytes Start to End of a line, for [Diff.Highlight].
@@ -72,9 +92,11 @@ type diffRow struct {
 }
 
 // diffView is what a Diff remembers between frames: the rows, rebuilt only
-// when the file, mode or expanded gaps change.
+// when the file, its version, the mode or expanded gaps change, and the
+// highlight spans of the rows that have been on screen.
 type diffView struct {
 	file    *diff.File
+	fileVer uint64
 	split   bool
 	dirty   bool
 	gen     uint64
@@ -86,14 +108,41 @@ type diffView struct {
 	extra   [][]diff.Line
 	digits  int
 	hasRows bool
+	// showCR is set when the changed lines mix line endings, so the
+	// carriage returns that end lines are worth showing.
+	showCR bool
+
+	hlOn  bool
+	hlKey uint64
+	spans []rowSpans
+	arena []Span
 }
 
-func (v *diffView) sync(f *diff.File, split bool) {
+// rowSpans are the highlight spans of one row, kept in the view's arena:
+// arena[l:r] colour its left (or only) line and arena[r:end] its right.
+type rowSpans struct {
+	l, r, end int32
+	hash      uint64
+	done      bool
+}
+
+func (v *diffView) sync(f *diff.File, split, hlOn bool, hlKey uint64) {
+	var ver uint64
+	if f != nil {
+		ver = f.Version()
+	}
 	if f != v.file {
 		v.file, v.shown, v.dirty = f, nil, true
 	}
+	if ver != v.fileVer {
+		v.fileVer, v.dirty = ver, true
+	}
 	if split != v.split || !v.hasRows {
 		v.split, v.dirty = split, true
+	}
+	if hlOn != v.hlOn || hlKey != v.hlKey {
+		v.hlOn, v.hlKey = hlOn, hlKey
+		v.resetSpans()
 	}
 	if !v.dirty {
 		return
@@ -101,6 +150,54 @@ func (v *diffView) sync(f *diff.File, split bool) {
 	v.dirty, v.hasRows = false, true
 	v.gen++
 	v.rebuild()
+	v.resetSpans()
+}
+
+// resetSpans forgets the highlight spans, sizing the cache to the rows.
+func (v *diffView) resetSpans() {
+	// Rows drawn before may still hold slices of the old arena.
+	v.arena = nil
+	if !v.hlOn {
+		v.spans = nil
+		return
+	}
+	if cap(v.spans) < len(v.rows) {
+		v.spans = make([]rowSpans, len(v.rows))
+		return
+	}
+	v.spans = v.spans[:len(v.rows)]
+	clear(v.spans)
+}
+
+// rowSpans returns the highlight spans of row i, asking hl for them the
+// first time, and a hash of them. Without a highlighter there are none.
+func (v *diffView) rowSpans(i int, row diffRow, hl func(string) []Span) (sl, sr []Span, hash uint64) {
+	if hl == nil {
+		return nil, nil, 0
+	}
+	e := &v.spans[i]
+	fresh := !e.done
+	if fresh {
+		e.l = int32(len(v.arena))
+		if row.l != nil {
+			v.arena = append(v.arena, hl(row.l.Text)...)
+		}
+		e.r = int32(len(v.arena))
+		if row.r != nil && row.r != row.l {
+			v.arena = append(v.arena, hl(row.r.Text)...)
+		}
+		e.end = int32(len(v.arena))
+		e.done = true
+	}
+	sl = v.arena[e.l:e.r:e.r]
+	sr = v.arena[e.r:e.end:e.end]
+	if row.r == row.l {
+		sr = sl
+	}
+	if fresh {
+		e.hash = spansHash(spansHash(0, sl), sr)
+	}
+	return sl, sr, e.hash
 }
 
 // expand shows up to expandStep more lines of gap g, or all of them when
@@ -129,9 +226,11 @@ func (v *diffView) rebuild() {
 	if len(v.shown) != len(v.gaps) {
 		v.shown = make([]int, len(v.gaps))
 	}
+	v.showCR = mixedEndings(f)
 	top := 0
 	for i, g := range v.gaps {
-		shown := v.shown[i]
+		shown := min(v.shown[i], g.Count)
+		v.shown[i] = shown
 		last := i == len(f.Hunks)
 		hidden := g.Count - shown
 		label := ""
@@ -165,6 +264,29 @@ func (v *diffView) rebuild() {
 		top = max(top, h.OldStart+h.OldCount, h.NewStart+h.NewCount)
 	}
 	v.digits = max(len(strconv.Itoa(top)), 2)
+}
+
+// mixedEndings reports whether some changed lines of f end with a carriage
+// return and others do not, as when a file's line endings were converted.
+// Last lines without a line feed have no ending and do not count.
+func mixedEndings(f *diff.File) bool {
+	cr, lf := false, false
+	for i := range f.Hunks {
+		for _, l := range f.Hunks[i].Lines {
+			if l.Kind == diff.Context || l.NoNewline {
+				continue
+			}
+			if strings.HasSuffix(l.Text, "\r") {
+				cr = true
+			} else {
+				lf = true
+			}
+			if cr && lf {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hunkHeader is the @@ line of h with shown hidden lines above it revealed.
@@ -337,33 +459,21 @@ func monoFace(d *Diff, t *theme.Theme) *text.Face {
 func (d Diff) Node(cx *ui.Ctx, key string) *ui.Node {
 	t := cx.Theme()
 	v := ui.State[diffView](cx, key)
-	v.sync(d.File, d.Split)
+	hl := d.Highlight
+	v.sync(d.File, d.Split, hl != nil, d.HighlightKey)
 	face := monoFace(&d, t)
 	lk := lookFor(t)
 	m := metricsFor(face, v.digits)
 	seed := ui.Mix(ui.Mix(ui.Mix(lk.hash(), uint64(uintptr(unsafe.Pointer(face)))), uint64(v.digits)), boolBits(d.Split))
 	seed = ui.Mix(seed, v.gen)
-	hl := d.Highlight
-	p := &diffPaint{lk: lk, m: m, split: d.Split}
+	p := &diffPaint{lk: lk, m: m, split: d.Split, cr: v.showCR}
 	return ui.List(len(v.rows), m.rowH, func(i int) *ui.Node {
 		row := v.rows[i]
 		if row.kind == rowGap {
 			return p.gapRow(cx, key, v, int(row.gap), seed)
 		}
-		var sl, sr []Span
-		if hl != nil {
-			if row.l != nil {
-				sl = hl(row.l.Text)
-			}
-			switch {
-			case row.r == row.l:
-				sr = sl
-			case row.r != nil:
-				sr = hl(row.r.Text)
-			}
-		}
-		ver := ui.Mix(ui.Mix(seed, uint64(uintptr(unsafe.Pointer(row.l)))), uint64(uintptr(unsafe.Pointer(row.r))))
-		ver = spansHash(spansHash(ver, sl), sr)
+		sl, sr, h := v.rowSpans(i, row, hl)
+		ver := ui.Mix(ui.Mix(ui.Mix(seed, h), uint64(uintptr(unsafe.Pointer(row.l)))), uint64(uintptr(unsafe.Pointer(row.r))))
 		return ui.Draw(func(c *gfx.Canvas, r geom.Rect) { p.line(c, r, row, sl, sr) }).Version(ver)
 	}).Key(key).Focusable().Bg(lk.base)
 }
@@ -381,6 +491,8 @@ type diffPaint struct {
 	lk    diffLook
 	m     diffMetrics
 	split bool
+	// cr shows the carriage returns that end lines.
+	cr bool
 }
 
 func (p *diffPaint) gapRow(cx *ui.Ctx, key string, v *diffView, g int, seed uint64) *ui.Node {
@@ -517,7 +629,11 @@ func (p *diffPaint) side(c *gfx.Canvas, r geom.Rect, l *diff.Line, spans []Span,
 	if word.A > 0 && len(l.Changed) > 0 {
 		p.words(c, textR, l, maxCols, word)
 	}
-	if p.text(c, x, y, l.Text, spans, maxCols) {
+	cols, cut := p.text(c, x, y, l.Text, spans, maxCols)
+	if l.NoNewline && !cut {
+		noNewlineIcon(c, geom.Point{X: x + (float32(cols)+0.5)*m.cw, Y: r.Y + r.H/2}, m.cw, num)
+	}
+	if cut {
 		fade := geom.Rect{X: textR.MaxX() - fadeW, Y: r.Y, W: fadeW, H: r.H}
 		var path gfx.Path
 		path.MoveTo(fade.X, fade.Y)
@@ -544,6 +660,19 @@ func (p *diffPaint) number(c *gfx.Canvas, n int, right, y float32, col gfx.Color
 	}
 }
 
+// noNewlineIcon draws a no-entry sign, a circle crossed by a slash, after
+// the text of a line that has no line feed, w wide from left.
+func noNewlineIcon(c *gfx.Canvas, at geom.Point, w float32, col gfx.Color) {
+	rad := w * 0.42
+	cx := at.X + rad
+	var p gfx.Path
+	p.Circle(cx, at.Y, rad)
+	d := rad * 0.7071
+	p.MoveTo(cx-d, at.Y+d)
+	p.LineTo(cx+d, at.Y-d)
+	c.StrokePath(&p, 1.1, col)
+}
+
 // words fills the background of the changed ranges of l.
 func (p *diffPaint) words(c *gfx.Canvas, r geom.Rect, l *diff.Line, maxCols int, col gfx.Color) {
 	s := l.Text
@@ -552,53 +681,119 @@ func (p *diffPaint) words(c *gfx.Canvas, r geom.Rect, l *diff.Line, maxCols int,
 		if cols > maxCols {
 			break
 		}
-		at, cols = advance(s, at, w.Start, cols, maxCols)
+		at, cols = advance(s, at, w.Start, cols, maxCols, p.cr)
 		start := cols
-		at, cols = advance(s, at, w.End, cols, maxCols)
+		at, cols = advance(s, at, w.End, cols, maxCols, p.cr)
+		if cols == start {
+			continue
+		}
 		box := geom.Rect{X: r.X + float32(start)*p.m.cw - 1, Y: r.Y + 1, W: float32(cols-start)*p.m.cw + 2, H: r.H - 2}
 		c.FillRoundRect(box, 3, col)
 	}
 }
 
 // advance walks s from byte at, which is at column cols, to byte to, and
-// returns where it stopped and its column. It stops early past limit.
-func advance(s string, at, to, cols, limit int) (int, int) {
+// returns where it stopped and its column. It stops early past limit, and
+// at the end of a character rather than inside it.
+func advance(s string, at, to, cols, limit int, cr bool) (int, int) {
 	to = min(to, len(s))
 	for at < to && cols <= limit {
-		b := s[at]
-		switch {
-		case b == '\t':
-			cols = (cols/tabWidth + 1) * tabWidth
-			at++
-		case b < utf8.RuneSelf:
-			cols++
-			at++
-		default:
-			r, n := utf8.DecodeRuneInString(s[at:])
-			cols += runeCols(r)
-			at += n
-		}
+		end, w := charAt(s, at, cols, cr)
+		at, cols = end, cols+w
 	}
 	return at, cols
 }
 
-// runeCols is how many columns r takes: two for wide East Asian characters
-// and emoji, one for the rest.
+// charAt returns the end of the character at byte at of s, which is at
+// column col, and how many columns it takes: a tab reaches the next tab
+// stop, a control character takes two for its ^X, and a carriage return
+// ending s none unless cr is set. Other characters take [clusterAt]'s
+// width.
+func charAt(s string, at, col int, cr bool) (end, w int) {
+	b := s[at]
+	switch {
+	case b == '\t':
+		return at + 1, (col/tabWidth+1)*tabWidth - col
+	case b == '\r' && at == len(s)-1 && !cr:
+		return at + 1, 0
+	case b < ' ' || b == 0x7f:
+		return at + 1, 2
+	case b < utf8.RuneSelf && (at+1 == len(s) || s[at+1] < utf8.RuneSelf):
+		return at + 1, 1
+	}
+	return clusterAt(s, at)
+}
+
+// clusterAt returns the end of the user-perceived character that starts at
+// byte at of s, with the code points that continue it as [text.Boundary]
+// sees them, and its width in columns: its first code point's width (see
+// [runeCols]), or two for an emoji shown as one by a variation selector or
+// a flag.
+func clusterAt(s string, at int) (end, w int) {
+	r, n := utf8.DecodeRuneInString(s[at:])
+	w = runeCols(r)
+	end = at + n
+	var buf [16]rune // long enough for any emoji; longer clusters move to the heap
+	seen := append(buf[:0], r)
+	for end < len(s) {
+		if s[end] < utf8.RuneSelf && s[end] >= ' ' {
+			break
+		}
+		next, n := utf8.DecodeRuneInString(s[end:])
+		seen = append(seen, next)
+		if text.Boundary(seen, len(seen)-1) {
+			break
+		}
+		switch {
+		case regional(next) || next == 0xFE0F && w > 0:
+			w = 2
+		case runeCols(next) == 1 && unicode.Is(unicode.Lo, next):
+			w++ // a consonant joined to the one before, as in Devanagari
+		}
+		end += n
+	}
+	return end, w
+}
+
+// regional reports whether r is a regional indicator, two of which make a
+// flag.
+func regional(r rune) bool { return r >= 0x1F1E6 && r <= 0x1F1FF }
+
+// runeCols is how many columns r takes: two for wide East Asian characters,
+// emoji and flag letters, none for combining marks and invisible format
+// characters such as joiners and variation selectors, and one for the rest.
 func runeCols(r rune) int {
 	switch {
-	case r >= 0x1100 && r <= 0x115f, r >= 0x2e80 && r <= 0xa4cf, r >= 0xac00 && r <= 0xd7a3,
+	case r < 0x300:
+		if r == 0xAD {
+			return 0
+		}
+		return 1
+	case r >= 0x1100 && r <= 0x115f, r >= 0x2e80 && r <= 0xa4cf && r != 0x303f, r >= 0xac00 && r <= 0xd7a3,
 		r >= 0xf900 && r <= 0xfaff, r >= 0xfe30 && r <= 0xfe4f, r >= 0xff00 && r <= 0xff60,
-		r >= 0xffe0 && r <= 0xffe6, r >= 0x1f300 && r <= 0x1faff, r >= 0x20000 && r <= 0x3fffd:
+		r >= 0xffe0 && r <= 0xffe6, r >= 0x1f1e6 && r <= 0x1f1ff, r >= 0x1f300 && r <= 0x1faff,
+		r >= 0x20000 && r <= 0x3fffd:
 		return 2
+	case r >= 0x1160 && r <= 0x11ff || r >= 0xd7b0 && r <= 0xd7ff || unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf):
+		return 0 // the vowels and final consonants of Hangul come after a wide initial
 	}
 	return 1
 }
 
+// carets are the ^X forms control characters are shown as: carets[c] for
+// c below a space, and carets[32] for DEL.
+var carets = [33]string{
+	"^@", "^A", "^B", "^C", "^D", "^E", "^F", "^G", "^H", "^I", "^J", "^K", "^L", "^M", "^N", "^O",
+	"^P", "^Q", "^R", "^S", "^T", "^U", "^V", "^W", "^X", "^Y", "^Z", "^[", "^\\", "^]", "^^", "^_", "^?",
+}
+
 // text draws s from x on the grid of the face's character width: tabs move
-// to the next tab stop, and runs of plain characters are drawn together in
-// their span's colour. Drawing stops past maxCols columns, and text reports
-// whether the line was cut off there.
-func (p *diffPaint) text(c *gfx.Canvas, x, y float32, s string, spans []Span, maxCols int) bool {
+// to the next tab stop, runs of plain characters are drawn together in
+// their span's colour, characters of several code points are drawn whole
+// and control characters as a muted ^X. Drawing stops past maxCols
+// columns; text returns the column it reached and whether the line was cut
+// off there.
+func (p *diffPaint) text(c *gfx.Canvas, x, y float32, s string, spans []Span, maxCols int) (int, bool) {
 	m := &p.m
 	fg := p.lk.text
 	si := 0
@@ -624,25 +819,26 @@ func (p *diffPaint) text(c *gfx.Canvas, x, y float32, s string, spans []Span, ma
 			flush(i)
 			segStart, segCol, segColor = i, col, cc
 		}
-		b := s[i]
-		switch {
-		case b == '\t':
-			flush(i)
-			col = (col/tabWidth + 1) * tabWidth
-			i++
-			segStart, segCol = i, col
-		case b < utf8.RuneSelf:
+		end, w := charAt(s, i, col, p.cr)
+		if b := s[i]; end == i+1 && b >= ' ' && b < 0x7f {
 			col++
 			i++
-		default:
-			flush(i)
-			r, n := utf8.DecodeRuneInString(s[i:])
-			m.face.Draw(c, s[i:i+n], geom.Point{X: x + float32(col)*m.cw, Y: y}, segColor)
-			col += runeCols(r)
-			i += n
-			segStart, segCol = i, col
+			continue
 		}
+		flush(i)
+		switch b := s[i]; {
+		case w == 0 || b == '\t':
+		case b < ' ':
+			m.face.Draw(c, carets[b], geom.Point{X: x + float32(col)*m.cw, Y: y}, p.lk.num)
+		case b == 0x7f:
+			m.face.Draw(c, carets[32], geom.Point{X: x + float32(col)*m.cw, Y: y}, p.lk.num)
+		default:
+			m.face.Draw(c, s[i:end], geom.Point{X: x + float32(col)*m.cw, Y: y}, segColor)
+		}
+		col += w
+		i = end
+		segStart, segCol = i, col
 	}
 	flush(i)
-	return col > maxCols-2
+	return col, col > maxCols-2
 }
