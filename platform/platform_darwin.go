@@ -331,7 +331,7 @@ func (w *Window) present() {
 	c.Resize(pw, ph, float32(scale))
 	c.Damage = geom.Rect{W: float32(bounds.W), H: float32(bounds.H)}
 	w.opts.Draw(c)
-	if c.Damage.Empty() && w.firstDone {
+	if !w.open || c.Damage.Empty() && w.firstDone {
 		return
 	}
 
