@@ -36,6 +36,7 @@ type Window struct {
 	ns, view  objc.ID
 	link      objc.ID
 	canvas    *gfx.Canvas
+	surfaces  surfaces
 	cursor    input.Cursor
 	event     objc.ID
 	open      bool
@@ -298,6 +299,7 @@ func (w *Window) closed() {
 		w.link.Send(sel("release"))
 		w.link = 0
 	}
+	w.surfaces.release()
 	delete(app.byView, w.view)
 	delete(app.byWindow, w.ns)
 	w.ns.Send(sel("autorelease"))
@@ -333,11 +335,15 @@ func (w *Window) present() {
 		return
 	}
 
-	img := cgImage(c.Pix, c.Width, c.Height, c.Stride)
 	layer := w.view.Send(sel("layer"))
 	layer.Send(sel("setContentsScale:"), scale)
-	layer.Send(sel("setContents:"), objc.ID(img))
-	cgImageRelease.Call(img)
+	if s := w.surfaces.next(c, damaged(c)); s != 0 {
+		layer.Send(sel("setContents:"), s)
+	} else {
+		img := cgImage(c.Pix, c.Width, c.Height, c.Stride)
+		layer.Send(sel("setContents:"), objc.ID(img))
+		cgImageRelease.Call(img)
+	}
 
 	if !w.firstDone {
 		w.firstDone = true

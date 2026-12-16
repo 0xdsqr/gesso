@@ -42,10 +42,12 @@ const (
 var (
 	cfDataCreate, cfRelease                               objc.Func
 	cgColorSpaceCreateWithName                            objc.Func
+	cgColorSpaceCopyPropertyList                          objc.Func
 	cgDataProviderCreateWithCFData, cgDataProviderRelease objc.Func
 	cgImageCreate, cgImageRelease                         objc.Func
 
 	srgb                                uintptr
+	srgbProperties                      objc.ID // srgb as an object, for a surface
 	darkAquaName, aquaName              objc.ID
 	runLoopCommonModes                  objc.ID
 	pasteboardString, pasteboardFileURL objc.ID
@@ -70,6 +72,7 @@ func loadFrameworks() error {
 			"NSPasteboardURLReadingFileURLsOnlyKey": &fileURLsOnly,
 		}},
 		{name: "QuartzCore"},
+		{name: "IOSurface"},
 		{name: "Foundation", constants: map[string]*objc.ID{
 			"NSRunLoopCommonModes": &runLoopCommonModes,
 		}},
@@ -79,6 +82,7 @@ func loadFrameworks() error {
 		}},
 		{name: "CoreGraphics", funcs: map[string]*objc.Func{
 			"CGColorSpaceCreateWithName":     &cgColorSpaceCreateWithName,
+			"CGColorSpaceCopyPropertyList":   &cgColorSpaceCopyPropertyList,
 			"CGDataProviderCreateWithCFData": &cgDataProviderCreateWithCFData,
 			"CGDataProviderRelease":          &cgDataProviderRelease,
 			"CGImageCreate":                  &cgImageCreate,
@@ -103,6 +107,7 @@ func loadFrameworks() error {
 		}
 	}
 	srgb = cgColorSpaceCreateWithName.Call(srgbName)
+	srgbProperties = objc.ID(cgColorSpaceCopyPropertyList.Call(srgb))
 	return nil
 }
 
