@@ -17,7 +17,8 @@ const maxScaled = 4
 
 // Image is a decoded picture ready to draw. It keeps a few scaled copies for
 // the sizes it was last drawn at, so redrawing at the same size is a copy.
-// An Image is not safe for concurrent use.
+// Drawn much larger than the canvas, it scales and keeps only the part that
+// shows. An Image is not safe for concurrent use.
 type Image struct {
 	pix    []byte
 	w, h   int
@@ -25,12 +26,15 @@ type Image struct {
 	scaled []scaledImage
 }
 
+// scaledImage is part of the image scaled to w by h pixels: the rw by rh
+// pixels from (x, y), which is all of it unless it is very large.
 type scaledImage struct {
-	w, h   int
-	radius float32
-	cover  bool
-	pix    []byte
-	opaque bool
+	w, h, x, y float64
+	rw, rh     int
+	radius     float32
+	cover      bool
+	pix        []byte
+	opaque     bool
 }
 
 // NewImage converts src for drawing.
@@ -66,10 +70,10 @@ func LoadImage(path string) (*Image, error) {
 // Size returns the image's size in pixels.
 func (img *Image) Size() (w, h int) { return img.w, img.h }
 
-func (img *Image) at(w, h int, radius float32, cover bool) *scaledImage {
+func (img *Image) at(w, h, x, y float64, rw, rh int, radius float32, cover bool) *scaledImage {
 	for i := range img.scaled {
 		s := &img.scaled[i]
-		if s.w == w && s.h == h && s.radius == radius && s.cover == cover {
+		if s.w == w && s.h == h && s.x == x && s.y == y && s.rw == rw && s.rh == rh && s.radius == radius && s.cover == cover {
 			if i > 0 {
 				img.scaled[0], img.scaled[i] = img.scaled[i], img.scaled[0]
 			}
@@ -78,20 +82,20 @@ func (img *Image) at(w, h int, radius float32, cover bool) *scaledImage {
 	}
 	pix, sw, sh := img.pix, img.w, img.h
 	if cover {
-		pix, sw, sh = crop(img.pix, img.w, img.h, float64(w)/float64(h))
+		pix, sw, sh = crop(img.pix, img.w, img.h, w/h)
 	}
-	if w != sw || h != sh {
-		pix = resample(pix, sw, sh, w, h)
+	if float64(sw) != w || float64(sh) != h || x != 0 || y != 0 || rw != sw || rh != sh {
+		pix = resampleRegion(pix, sw, sh, w, h, x, y, rw, rh)
 	}
 	op := img.opaque
 	if radius > 0 {
 		if &pix[0] == &img.pix[0] {
 			pix = append([]byte(nil), pix...)
 		}
-		roundCorners(pix, w, h, radius)
+		roundCorners(pix, rw, rh, x, y, w, h, float64(radius))
 		op = false
 	}
-	s := scaledImage{w: w, h: h, radius: radius, cover: cover, pix: pix, opaque: op}
+	s := scaledImage{w: w, h: h, x: x, y: y, rw: rw, rh: rh, radius: radius, cover: cover, pix: pix, opaque: op}
 	if len(img.scaled) < maxScaled {
 		img.scaled = append(img.scaled, scaledImage{})
 	}
@@ -116,21 +120,37 @@ func (c *Canvas) drawImage(img *Image, r geom.Rect, radius float32, cover bool) 
 	if img == nil || img.w == 0 || img.h == 0 || r.Empty() {
 		return
 	}
-	x := int(math.Round(float64(r.X * c.Scale)))
-	y := int(math.Round(float64(r.Y * c.Scale)))
-	w := int(math.Round(float64(r.MaxX()*c.Scale))) - x
-	h := int(math.Round(float64(r.MaxY()*c.Scale))) - y
-	if w <= 0 || h <= 0 {
+	// The image's edges in pixels, in float64 so that a huge or far-off
+	// image neither overflows nor loses its place.
+	x := math.Round(float64(r.X * c.Scale))
+	y := math.Round(float64(r.Y * c.Scale))
+	w := math.Round(float64(r.MaxX()*c.Scale)) - x
+	h := math.Round(float64(r.MaxY()*c.Scale)) - y
+	if !(w >= 1 && h >= 1) {
 		return
 	}
-	x0, y0 := max(x, c.clip.x0), max(y, c.clip.y0)
-	x1, y1 := min(x+w, c.clip.x1), min(y+h, c.clip.y1)
+	x0, y0 := pxClamp(x, c.clip.x0, c.clip.x1), pxClamp(y, c.clip.y0, c.clip.y1)
+	x1, y1 := pxClamp(x+w, c.clip.x0, c.clip.x1), pxClamp(y+h, c.clip.y0, c.clip.y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
-	s := img.at(w, h, min(radius*c.Scale, float32(min(w, h))/2), cover)
+	if !(radius > 0) {
+		radius = 0
+	}
+	radius = min(radius*c.Scale, float32(min(w, h)/2))
+	// Scale the whole image unless it is much bigger than the canvas; then
+	// only the part inside the clip, at the cost of scaling again when that
+	// moves.
+	var s *scaledImage
+	ox, oy := int(x), int(y)
+	if w*h <= 2*float64(c.Width*c.Height) {
+		s = img.at(w, h, 0, 0, int(w), int(h), radius, cover)
+	} else {
+		s = img.at(w, h, float64(x0)-x, float64(y0)-y, x1-x0, y1-y0, radius, cover)
+		ox, oy = x0, y0
+	}
 	for py := y0; py < y1; py++ {
-		so := ((py-y)*w + x0 - x) * 4
+		so := ((py-oy)*s.rw + x0 - ox) * 4
 		src := s.pix[so : so+(x1-x0)*4]
 		dst := c.Pix[py*c.Stride+x0*4 : py*c.Stride+x1*4]
 		if s.opaque {
@@ -196,14 +216,16 @@ type taps struct {
 	start, n, off int
 }
 
-func weights(sn, dn int) ([]taps, []int32) {
-	scale := float64(sn) / float64(dn)
+// weights returns the filter taps for scaling sn source pixels to dn, for the
+// n destination pixels from off.
+func weights(sn int, dn, off float64, n int) ([]taps, []int32) {
+	scale := float64(sn) / dn
 	support := max(scale, 1)
-	out := make([]taps, dn)
+	out := make([]taps, n)
 	var ws []int32
 	var f []float64
 	for i := range out {
-		center := (float64(i) + 0.5) * scale
+		center := (off + float64(i) + 0.5) * scale
 		lo := max(int(math.Floor(center-support)), 0)
 		hi := min(int(math.Ceil(center+support)), sn)
 		f = f[:0]
@@ -254,19 +276,25 @@ func halve(src []byte, w, h int) ([]byte, int, int) {
 }
 
 func resample(src []byte, sw, sh, dw, dh int) []byte {
-	for sw >= 2*dw && sh >= 2*dh {
+	return resampleRegion(src, sw, sh, float64(dw), float64(dh), 0, 0, dw, dh)
+}
+
+// resampleRegion scales src, sw by sh pixels, to dw by dh and returns the rw
+// by rh pixels of the result from (x, y).
+func resampleRegion(src []byte, sw, sh int, dw, dh, x, y float64, rw, rh int) []byte {
+	for float64(sw) >= 2*dw && float64(sh) >= 2*dh {
 		src, sw, sh = halve(src, sw, sh)
 	}
-	if sw == dw && sh == dh {
+	if float64(sw) == dw && float64(sh) == dh && x == 0 && y == 0 && rw == sw && rh == sh {
 		return src
 	}
-	wx, kx := weights(sw, dw)
-	wy, ky := weights(sh, dh)
+	wx, kx := weights(sw, dw, x, rw)
+	wy, ky := weights(sh, dh, y, rh)
 	ring := 0
 	for _, t := range wy {
 		ring = max(ring, t.n)
 	}
-	buf := make([]uint16, ring*dw*4)
+	buf := make([]uint16, ring*rw*4)
 	have := make([]int, ring)
 	for i := range have {
 		have[i] = -1
@@ -274,7 +302,7 @@ func resample(src []byte, sw, sh, dw, dh int) []byte {
 	rows := make([][]uint16, ring)
 	horizontal := func(sy int) []uint16 {
 		slot := sy % ring
-		out := buf[slot*dw*4 : (slot+1)*dw*4]
+		out := buf[slot*rw*4 : (slot+1)*rw*4]
 		if have[slot] == sy {
 			return out
 		}
@@ -297,7 +325,7 @@ func resample(src []byte, sw, sh, dw, dh int) []byte {
 		}
 		return out
 	}
-	dst := make([]byte, dw*dh*4)
+	dst := make([]byte, rw*rh*4)
 	const shv = wbits + 6
 	const halfv = 1 << (shv - 1)
 	for y, t := range wy {
@@ -306,8 +334,8 @@ func resample(src []byte, sw, sh, dw, dh int) []byte {
 			rs[k] = horizontal(t.start + k)
 		}
 		ws := ky[t.off : t.off+t.n]
-		out := dst[y*dw*4 : (y+1)*dw*4]
-		for x := range dw {
+		out := dst[y*rw*4 : (y+1)*rw*4]
+		for x := range rw {
 			var r, g, b, a int32
 			for k, w := range ws {
 				p := rs[k][x*4 : x*4+4 : x*4+4]
@@ -337,23 +365,29 @@ func clamp255(v int32) uint8 {
 	return uint8(v)
 }
 
-func roundCorners(pix []byte, w, h int, radius float32) {
-	hw, hh := float32(w)/2, float32(h)/2
-	ri := int(math.Ceil(float64(radius)))
-	for y := range h {
-		if y >= ri && y < h-ri {
+// roundCorners rounds the corners of a w by h image to radius, in the rw by
+// rh pixels of it from (x, y) that pix holds.
+func roundCorners(pix []byte, rw, rh int, x, y, w, h, radius float64) {
+	for py := range rh {
+		// Distance from the pixel's centre to the nearest edge, across and
+		// down; only the corner squares, nearer than radius to both, change.
+		ey := y + float64(py) + 0.5
+		ey = min(ey, h-ey)
+		if ey >= radius {
 			continue
 		}
-		for x := range w {
-			if x >= ri && x < w-ri {
+		for px := range rw {
+			ex := x + float64(px) + 0.5
+			ex = min(ex, w-ex)
+			if ex >= radius {
 				continue
 			}
-			d := sdRoundRect(float32(x)+0.5-hw, float32(y)+0.5-hh, hw, hh, radius)
-			cov := clamp01(0.5 - d)
+			dx, dy := radius-ex, radius-ey
+			cov := float32(min(max(0.5-(math.Sqrt(dx*dx+dy*dy)-radius), 0), 1))
 			if cov >= 1 {
 				continue
 			}
-			p := pix[(y*w+x)*4 : (y*w+x)*4+4 : (y*w+x)*4+4]
+			p := pix[(py*rw+px)*4 : (py*rw+px)*4+4 : (py*rw+px)*4+4]
 			for k := range p {
 				p[k] = uint8(float32(p[k])*cov + 0.5)
 			}

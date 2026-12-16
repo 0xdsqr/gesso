@@ -10,9 +10,17 @@ import (
 )
 
 // Path is a shape made of subpaths of lines and curves, filled or stroked
-// onto a [Canvas]. Coordinates are logical points. The zero value is an empty
-// path ready to use.
+// onto a [Canvas]. Coordinates are logical points; they may lie far outside
+// the canvas, but a subpath with a point that is not finite is not filled,
+// and the parts of a stroke touching one are not drawn. The zero value is an
+// empty path ready to use.
 type Path struct {
+	// EvenOdd fills only the points the path encloses an odd number of
+	// times, as SVG's fill-rule="evenodd" does, so a subpath inside another
+	// cuts a hole whichever way it runs. By default every point the path
+	// winds around is filled.
+	EvenOdd bool
+
 	subs []subpath
 }
 
@@ -49,11 +57,24 @@ func (p *Path) CubeTo(c1x, c1y, c2x, c2y, x, y float32) {
 // Arc adds a circular arc around (cx, cy) with radius r, from angle a0 to a1
 // in radians, measured clockwise from the positive x axis. It draws a line
 // from the current point to the start of the arc, or starts the path there
-// when it is empty.
+// when it is empty. An arc of more than three turns is drawn as two or three
+// turns and the remainder, which fill the same, and one with an angle that is
+// not finite is left out.
 func (p *Path) Arc(cx, cy, r, a0, a1 float32) {
-	steps := max(int(math.Ceil(math.Abs(float64(a1-a0))/(math.Pi/16))), 1)
+	const turn = 2 * math.Pi
+	start, sweep := float64(a0), float64(a1)-float64(a0)
+	if math.IsNaN(sweep) || math.IsInf(sweep, 0) {
+		return
+	}
+	if a := math.Abs(sweep); a > 3*turn {
+		// Mod is exact, where a-k*turn would not be for a huge a.
+		rem := math.Mod(a, turn)
+		odd := math.Mod(math.Floor(a/turn), 2)
+		sweep = math.Copysign((2+odd)*turn+rem, sweep)
+	}
+	steps := max(int(math.Ceil(math.Abs(sweep)/(math.Pi/16))), 1)
 	for i := 0; i <= steps; i++ {
-		a := float64(a0 + (a1-a0)*float32(i)/float32(steps))
+		a := start + sweep*float64(i)/float64(steps)
 		x, y := cx+r*float32(math.Cos(a)), cy+r*float32(math.Sin(a))
 		if i == 0 && len(p.subs) == 0 {
 			p.MoveTo(x, y)
@@ -107,12 +128,20 @@ type polyline struct {
 
 type pathScratch struct {
 	z    vector.Rasterizer
+	eo   evenOdd
 	img  image.Alpha
 	mask []byte
 	pts  []geom.Point
 	pls  []polyline
 	ox   float32
 	oy   float32
+	w, h int
+
+	// evenOdd sends polygons to eo rather than z, and clipped sends them
+	// through polyClipped first.
+	evenOdd, clipped bool
+	clipA, clipB     []vec
+	clipOut          []geom.Point
 }
 
 func (c *Canvas) flatten(p *Path) *pathScratch {
@@ -150,7 +179,10 @@ func (c *Canvas) flatten(p *Path) *pathScratch {
 
 func curveSteps(a, b, c, d geom.Point) int {
 	l := dist(a, b) + dist(b, c) + dist(c, d)
-	return min(max(int(l/2), 2), 64)
+	if !(l < 128) {
+		return 64
+	}
+	return max(int(l/2), 2)
 }
 
 func quad(a, b, c geom.Point, t float32) geom.Point {
@@ -176,7 +208,7 @@ func (c *Canvas) FillPath(p *Path, col Color) {
 	if col.A == 0 {
 		return
 	}
-	c.rasterize(c.flatten(p), 0, col, nil)
+	c.rasterize(c.flatten(p), 0, col, nil, p.EvenOdd)
 }
 
 // FillPathLinear fills p with a linear gradient running from c0 at a to c1 at
@@ -191,7 +223,7 @@ func (c *Canvas) FillPathLinear(p *Path, a, b geom.Point, c0, c1 Color) {
 			t = clamp01(((x-ax)*dx + (y-ay)*dy) / l2)
 		}
 		return Lerp(c0, c1, t)
-	})
+	}, p.EvenOdd)
 }
 
 // Lerp mixes a and b channel by channel: t=0 gives a and t=1 gives b.
@@ -202,29 +234,50 @@ func Lerp(a, b Color, t float32) Color {
 
 // StrokePath draws the outline of p with lines width points wide.
 func (c *Canvas) StrokePath(p *Path, width float32, col Color) {
-	if col.A == 0 || width <= 0 {
+	if col.A == 0 || !(width > 0) {
 		return
 	}
-	c.rasterize(c.flatten(p), width*c.Scale/2, col, nil)
+	c.rasterize(c.flatten(p), width*c.Scale/2, col, nil, false)
 }
 
-func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x, y float32) Color) {
+func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x, y float32) Color, evenOdd bool) {
 	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
+	finite := true
 	for _, q := range ps.pts {
+		// x-x is 0 for finite x and NaN otherwise.
+		if q.X-q.X != 0 || q.Y-q.Y != 0 {
+			finite = false
+			continue
+		}
 		minX, minY = min(minX, q.X), min(minY, q.Y)
 		maxX, maxY = max(maxX, q.X), max(maxY, q.Y)
 	}
-	x0 := max(int(math.Floor(float64(minX-hw)))-1, c.clip.x0)
-	y0 := max(int(math.Floor(float64(minY-hw)))-1, c.clip.y0)
-	x1 := min(int(math.Ceil(float64(maxX+hw)))+1, c.clip.x1)
-	y1 := min(int(math.Ceil(float64(maxY+hw)))+1, c.clip.y1)
+	if !(minX <= maxX) || !(hw < math.MaxFloat32) {
+		return
+	}
+	// The bounds in float64, which neither overflows nor loses the pixel
+	// grid for points far off the canvas.
+	bx0 := math.Floor(float64(minX)-float64(hw)) - 1
+	by0 := math.Floor(float64(minY)-float64(hw)) - 1
+	bx1 := math.Ceil(float64(maxX)+float64(hw)) + 1
+	by1 := math.Ceil(float64(maxY)+float64(hw)) + 1
+	x0 := pxClamp(bx0, c.clip.x0, c.clip.x1)
+	y0 := pxClamp(by0, c.clip.y0, c.clip.y1)
+	x1 := pxClamp(bx1, c.clip.x0, c.clip.x1)
+	y1 := pxClamp(by1, c.clip.y0, c.clip.y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
 	w, h := x1-x0, y1-y0
-	ps.z.Reset(w, h)
-	ps.ox, ps.oy = float32(x0), float32(y0)
+	ps.ox, ps.oy, ps.w, ps.h = float32(x0), float32(y0), w, h
+	ps.evenOdd = evenOdd
+	ps.clipped = !finite || bx0 < float64(x0) || by0 < float64(y0) || bx1 > float64(x1) || by1 > float64(y1)
+	if evenOdd {
+		ps.eo.reset(w, h)
+	} else {
+		ps.z.Reset(w, h)
+	}
 	for _, pl := range ps.pls {
 		pts := ps.pts[pl.a:pl.b]
 		if len(pts) == 0 {
@@ -242,9 +295,13 @@ func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x,
 		ps.mask = make([]byte, w*h)
 	}
 	ps.mask = ps.mask[:w*h]
-	clear(ps.mask)
-	ps.img = image.Alpha{Pix: ps.mask, Stride: w, Rect: image.Rect(0, 0, w, h)}
-	ps.z.Draw(&ps.img, ps.img.Rect, image.Opaque, image.Point{})
+	if evenOdd {
+		ps.eo.readOut(ps.mask)
+	} else {
+		clear(ps.mask)
+		ps.img = image.Alpha{Pix: ps.mask, Stride: w, Rect: image.Rect(0, 0, w, h)}
+		ps.z.Draw(&ps.img, ps.img.Rect, image.Opaque, image.Point{})
+	}
 	if shade == nil {
 		c.BlendMask(ps.mask, w, h, w, x0, y0, col)
 		return
@@ -260,10 +317,24 @@ func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x,
 	}
 }
 
+// poly adds the closed polygon pts to the rasterizer.
 func (ps *pathScratch) poly(pts []geom.Point) {
-	ps.z.MoveTo(pts[0].X-ps.ox, pts[0].Y-ps.oy)
+	if ps.clipped {
+		ps.polyClipped(pts)
+		return
+	}
+	ps.emit(pts, ps.ox, ps.oy)
+}
+
+// emit adds the closed polygon pts, less (ox, oy), to the rasterizer in use.
+func (ps *pathScratch) emit(pts []geom.Point, ox, oy float32) {
+	if ps.evenOdd {
+		ps.eo.polygon(pts, ox, oy)
+		return
+	}
+	ps.z.MoveTo(pts[0].X-ox, pts[0].Y-oy)
 	for _, q := range pts[1:] {
-		ps.z.LineTo(q.X-ps.ox, q.Y-ps.oy)
+		ps.z.LineTo(q.X-ox, q.Y-oy)
 	}
 	ps.z.ClosePath()
 }

@@ -69,15 +69,17 @@ func (c *Canvas) Image() *image.RGBA {
 }
 
 // PushClip limits drawing to r intersected with the current clip, rounded out
-// to whole pixels, until the matching [Canvas.PopClip].
+// to whole pixels, until the matching [Canvas.PopClip]. A rect with a NaN
+// clips everything away.
 func (c *Canvas) PushClip(r geom.Rect) {
 	c.clips = append(c.clips, c.clip)
 	p := c.toPx(r)
+	x0 := pxClamp(math.Floor(float64(p.X)), c.clip.x0, c.clip.x1)
+	y0 := pxClamp(math.Floor(float64(p.Y)), c.clip.y0, c.clip.y1)
 	c.clip = pxRect{
-		max(c.clip.x0, int(math.Floor(float64(p.X)))),
-		max(c.clip.y0, int(math.Floor(float64(p.Y)))),
-		min(c.clip.x1, int(math.Ceil(float64(p.MaxX())))),
-		min(c.clip.y1, int(math.Ceil(float64(p.MaxY())))),
+		x0, y0,
+		pxClamp(math.Ceil(float64(p.X)+float64(p.W)), x0, c.clip.x1),
+		pxClamp(math.Ceil(float64(p.Y)+float64(p.H)), y0, c.clip.y1),
 	}
 }
 
@@ -202,11 +204,21 @@ func (c *Canvas) toPx(r geom.Rect) geom.Rect {
 }
 
 func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
-	radius = min(max(radius, 0), r.W/2, r.H/2)
-	x0 := max(int(math.Floor(float64(r.X))), c.clip.x0)
-	y0 := max(int(math.Floor(float64(r.Y))), c.clip.y0)
-	x1 := min(int(math.Ceil(float64(r.MaxX()))), c.clip.x1)
-	y1 := min(int(math.Ceil(float64(r.MaxY()))), c.clip.y1)
+	if !(radius > 0) {
+		radius = 0
+	}
+	radius = min(radius, r.W/2, r.H/2)
+	// Edges far outside the clip move in, past where corners or the stroke
+	// could show, so the arithmetic below stays precise. The rect stays at
+	// least twice the radius across wherever it meets the clip.
+	r, ok := c.clampRect(r, 2*radius+max(stroke, 0)+2)
+	if !ok {
+		return
+	}
+	x0 := pxClamp(math.Floor(float64(r.X)), c.clip.x0, c.clip.x1)
+	y0 := pxClamp(math.Floor(float64(r.Y)), c.clip.y0, c.clip.y1)
+	x1 := pxClamp(math.Ceil(float64(r.X)+float64(r.W)), c.clip.x0, c.clip.x1)
+	y1 := pxClamp(math.Ceil(float64(r.Y)+float64(r.H)), c.clip.y0, c.clip.y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
@@ -388,24 +400,33 @@ func (c *Canvas) FillShadow(r geom.Rect, radius, blur float32, col Color) {
 // FillShadowAround is [Canvas.FillShadow] that leaves hole untouched, so a
 // shadow under an opaque panel does not paint pixels the panel covers.
 func (c *Canvas) FillShadowAround(r geom.Rect, radius, blur float32, col Color, hole geom.Rect) {
-	if col.A == 0 || r.Empty() {
+	if col.A == 0 || r.Empty() || math.IsInf(float64(blur), 1) {
 		return
 	}
-	if blur <= 0 {
+	if !(blur > 0) {
 		c.FillRoundRect(r, radius, col)
 		return
 	}
 	hp := c.toPx(hole)
-	hx0, hy0 := int(math.Ceil(float64(hp.X))), int(math.Ceil(float64(hp.Y)))
-	hx1, hy1 := int(math.Floor(float64(hp.MaxX()))), int(math.Floor(float64(hp.MaxY())))
+	hx0 := pxClamp(math.Ceil(float64(hp.X)), c.clip.x0, c.clip.x1)
+	hy0 := pxClamp(math.Ceil(float64(hp.Y)), c.clip.y0, c.clip.y1)
+	hx1 := pxClamp(math.Floor(float64(hp.X)+float64(hp.W)), c.clip.x0, c.clip.x1)
+	hy1 := pxClamp(math.Floor(float64(hp.Y)+float64(hp.H)), c.clip.y0, c.clip.y1)
 	p := c.toPx(r)
-	radius = min(max(radius*c.Scale, 0), p.W/2, p.H/2)
+	if !(radius > 0) {
+		radius = 0
+	}
+	radius = min(radius*c.Scale, p.W/2, p.H/2)
 	blur *= c.Scale
 	s := blur / 2
-	x0 := max(int(math.Floor(float64(p.X-s))), c.clip.x0)
-	y0 := max(int(math.Floor(float64(p.Y-s))), c.clip.y0)
-	x1 := min(int(math.Ceil(float64(p.MaxX()+s))), c.clip.x1)
-	y1 := min(int(math.Ceil(float64(p.MaxY()+s))), c.clip.y1)
+	p, ok := c.clampRect(p, 2*radius+blur+2)
+	if !ok {
+		return
+	}
+	x0 := pxClamp(math.Floor(float64(p.X-s)), c.clip.x0, c.clip.x1)
+	y0 := pxClamp(math.Floor(float64(p.Y-s)), c.clip.y0, c.clip.y1)
+	x1 := pxClamp(math.Ceil(float64(p.MaxX()+s)), c.clip.x0, c.clip.x1)
+	y1 := pxClamp(math.Ceil(float64(p.MaxY()+s)), c.clip.y0, c.clip.y1)
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
