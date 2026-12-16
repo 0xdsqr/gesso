@@ -17,10 +17,12 @@ const nsEventTypeLeftMouseDragged = 6
 // DragOut hands a drag to the system so it can leave the window and be
 // dropped in other apps, carrying the files at paths or, when there are
 // none, text. Relative paths are taken from the working directory, and
-// paths or text that are not valid UTF-8 or hold NUL are left out. image is what the user sees under the pointer; it starts at
-// frame, in window coordinates, and a cancelled drag slides back there. When
-// the drag ends, wherever it was dropped, the window's Event gets an
-// [input.DragEnd], with Dropped set if something took it; if it comes back over the window first, it arrives as
+// paths that are not valid UTF-8 or hold NUL, which name no file, are left
+// out; invalid UTF-8 in text becomes U+FFFD. image is what the user sees
+// under the pointer; it starts at frame, in window coordinates, and a
+// cancelled drag slides back there. When the drag ends, wherever it was
+// dropped, the window's Event gets an [input.DragEnd], with Dropped set if
+// something took it; if it comes back over the window first, it arrives as
 // DragEnter, DragMove and DragDrop, like a drag from another app.
 //
 // Call it while handling a MouseMove with the left button held, as
@@ -34,7 +36,7 @@ func (w *Window) DragOut(paths []string, text string, image *gfx.Canvas, frame g
 	}
 	var items []objc.ID
 	for _, p := range paths {
-		if abs, err := filepath.Abs(p); err == nil && validString(abs) {
+		if abs, err := filepath.Abs(p); err == nil && validPath(abs) {
 			u := class("NSURL").Send(sel("fileURLWithPath:"), nsString(abs))
 			// The file, and its path as text for targets that take only text.
 			items = append(items, pasteboardItem(
@@ -42,7 +44,7 @@ func (w *Window) DragOut(paths []string, text string, image *gfx.Canvas, frame g
 				pasteboardString, nsString(abs)))
 		}
 	}
-	if len(paths) == 0 && validString(text) {
+	if len(paths) == 0 && text != "" {
 		items = append(items, pasteboardItem(pasteboardString, nsString(text)))
 	}
 	if len(items) == 0 {
@@ -91,9 +93,10 @@ func pasteboardItem(typesAndValues ...objc.ID) objc.ID {
 	return it
 }
 
-// validString reports whether s can cross to Cocoa intact: non-empty, valid
-// UTF-8, and free of NUL, which would cut it short.
-func validString(s string) bool {
+// validPath reports whether s can be a file path: non-empty, valid UTF-8,
+// and free of NUL. [nsString] would carry the others across, mended, but they
+// would then name a different file.
+func validPath(s string) bool {
 	return s != "" && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
 

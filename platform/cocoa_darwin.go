@@ -2,7 +2,10 @@ package platform
 
 import (
 	"fmt"
+	"runtime"
+	"strings"
 	"structs"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -30,6 +33,7 @@ const (
 	nsBackingStoreBuffered       = 2
 	nsWindowTitleHidden          = 1
 	nsTerminateCancel            = 0
+	nsTerminateNow               = 1
 	nsEventTypeApplicationDefine = 15
 	nsRedrawDuringViewResize     = 2
 	nsEventTypeLeftMouseDown     = 1
@@ -153,6 +157,8 @@ func constant(lib uintptr, name string) (uintptr, error) {
 	return **(**uintptr)(unsafe.Pointer(&addr)), nil
 }
 
+// sel returns the selector called name, registering it the first time. It
+// must be called on the main thread: the cache is not locked.
 func sel(name string) objc.SEL {
 	s, ok := selectorsByKey[name]
 	if !ok {
@@ -164,10 +170,26 @@ func sel(name string) objc.SEL {
 
 func class(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
 
+const nsUTF8StringEncoding = 4
+
+// nsString returns an autoreleased NSString holding s. Bytes that are not
+// valid UTF-8 become U+FFFD and NUL is kept, where stringWithUTF8String:
+// would return nil for the first, which Cocoa throws on, and cut the string
+// short at the second.
 func nsString(s string) objc.ID {
-	return class("NSString").Send(sel("stringWithUTF8String:"), s)
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "\uFFFD")
+	}
+	if strings.IndexByte(s, 0) < 0 {
+		return class("NSString").Send(sel("stringWithUTF8String:"), s)
+	}
+	ns := class("NSString").Send(sel("alloc")).Send(sel("initWithBytes:length:encoding:"),
+		unsafe.Pointer(unsafe.StringData(s)), uint(len(s)), uint(nsUTF8StringEncoding))
+	runtime.KeepAlive(s)
+	return ns.Send(sel("autorelease"))
 }
 
+// goString returns the contents of the NSString s, including any NUL.
 func goString(s objc.ID) string {
 	if s == 0 {
 		return ""
@@ -176,9 +198,11 @@ func goString(s objc.ID) string {
 	if p == nil {
 		return ""
 	}
-	n := 0
-	for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
-		n++
+	n := int(objc.Send[uint](s, sel("lengthOfBytesUsingEncoding:"), uint(nsUTF8StringEncoding)))
+	if n == 0 {
+		for *(*byte)(unsafe.Add(unsafe.Pointer(p), n)) != 0 {
+			n++
+		}
 	}
 	return string(unsafe.Slice(p, n))
 }

@@ -12,6 +12,10 @@ var posted struct {
 	fns     []func()
 	pending bool
 	target  atomic.Uintptr
+	// perform and drain are the selectors wakeMain sends, looked up on the
+	// main thread before target is set, since sel's cache is not safe to use
+	// from other goroutines.
+	perform, drain objc.SEL
 }
 
 // Post schedules fn to run on the main goroutine. It may be called from any
@@ -29,11 +33,13 @@ func Post(fn func()) {
 
 func wakeMain() {
 	if t := objc.ID(posted.target.Load()); t != 0 {
-		t.Send(sel("performSelectorOnMainThread:withObject:waitUntilDone:"), sel("stDrain"), objc.ID(0), false)
+		t.Send(posted.perform, posted.drain, objc.ID(0), false)
 	}
 }
 
 func startPosting(delegate objc.ID) {
+	posted.perform = sel("performSelectorOnMainThread:withObject:waitUntilDone:")
+	posted.drain = sel("stDrain")
 	posted.target.Store(uintptr(delegate))
 	posted.mu.Lock()
 	pending := posted.pending

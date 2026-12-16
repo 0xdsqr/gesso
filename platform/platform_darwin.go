@@ -91,6 +91,19 @@ func Quit() {
 	app.nsApp.Send(sel("postEvent:atStart:"), ev, true)
 }
 
+// quitEventPending reports whether the Apple event being handled is a
+// request to quit.
+func quitEventPending() bool {
+	ev := class("NSAppleEventManager").Send(sel("sharedAppleEventManager")).Send(sel("currentAppleEvent"))
+	return ev != 0 && objc.Send[uint32](ev, sel("eventClass")) == fourCC("aevt") &&
+		objc.Send[uint32](ev, sel("eventID")) == fourCC("quit")
+}
+
+// fourCC returns the four-character code s, as Apple events use.
+func fourCC(s string) uint32 {
+	return uint32(s[0])<<24 | uint32(s[1])<<16 | uint32(s[2])<<8 | uint32(s[3])
+}
+
 // OpenWindow opens a window, centres it on screen, and brings it to the front.
 func OpenWindow(o WindowOptions) *Window {
 	if o.Width <= 0 || o.Height <= 0 {
@@ -248,9 +261,16 @@ func appearance(dark bool) objc.ID {
 	return class("NSAppearance").Send(sel("appearanceNamed:"), name)
 }
 
+// nsColor returns c as an opaque NSColor, for window backgrounds.
 func nsColor(c gfx.Color) objc.ID {
+	c.A = 255
+	return nsColorAlpha(c)
+}
+
+// nsColorAlpha returns c as an NSColor, keeping its alpha.
+func nsColorAlpha(c gfx.Color) objc.ID {
 	return class("NSColor").Send(sel("colorWithSRGBRed:green:blue:alpha:"),
-		float64(c.R)/255, float64(c.G)/255, float64(c.B)/255, 1.0)
+		float64(c.R)/255, float64(c.G)/255, float64(c.B)/255, float64(c.A)/255)
 }
 
 // Focus brings the window to the front and makes it receive keys.
@@ -358,6 +378,15 @@ func registerClasses() error {
 		}},
 		{Cmd: sel("applicationShouldTerminate:"), Fn: func(objc.ID, objc.SEL, objc.ID) uint {
 			Quit()
+			// A quit Apple event, which the Dock, scripts and logging out
+			// or restarting send, waits for an answer, and cancelling would
+			// cancel the logout. Agreeing is safe: AppKit finishes quitting
+			// only on a later turn of the run loop, which Quit has stopped,
+			// so Run still returns. Quitting from the menu has nobody
+			// waiting, and agreeing there would exit at once.
+			if quitEventPending() {
+				return nsTerminateNow
+			}
 			return nsTerminateCancel
 		}},
 		{Cmd: sel("windowWillClose:"), Fn: func(_ objc.ID, _ objc.SEL, note objc.ID) {

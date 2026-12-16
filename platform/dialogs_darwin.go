@@ -21,7 +21,7 @@ var (
 // the chosen paths, or nil if the user cancelled. If the window has closed,
 // the panel runs on its own instead.
 func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
-	p := class("NSOpenPanel").Send(sel("openPanel"))
+	p := class("NSOpenPanel").Send(sel("openPanel")).Send(sel("retain"))
 	p.Send(sel("setCanChooseFiles:"), !o.Folders)
 	p.Send(sel("setCanChooseDirectories:"), o.Folders)
 	p.Send(sel("setAllowsMultipleSelection:"), o.Multiple)
@@ -47,7 +47,7 @@ func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
 // about replacing an existing file. If the window has closed, the panel runs
 // on its own instead.
 func (w *Window) SaveFile(o SaveOptions, done func(path string)) {
-	p := class("NSSavePanel").Send(sel("savePanel"))
+	p := class("NSSavePanel").Send(sel("savePanel")).Send(sel("retain"))
 	p.Send(sel("setCanCreateDirectories:"), true)
 	if o.Name != "" {
 		p.Send(sel("setNameFieldStringValue:"), nsString(o.Name))
@@ -99,15 +99,24 @@ func contentTypes(exts []string) objc.ID {
 	return arr
 }
 
+// sheet runs the panel p, which it releases afterwards, as a sheet on the
+// window or, if the window has closed, on its own, and calls done with
+// whether the user chose something.
 func (w *Window) sheet(p objc.ID, done func(ok bool)) {
 	var block objc.Block
 	block = objc.NewBlock(func(_ objc.Block, result int) {
 		done(result == nsModalResponseOK)
-		Post(block.Release)
+		Post(func() {
+			block.Release()
+			p.Send(sel("release"))
+		})
 	})
 	if w.ns == 0 || !w.open {
-		Post(func() { done(objc.Send[int](p, sel("runModal")) == nsModalResponseOK) })
 		block.Release()
+		Post(func() {
+			done(objc.Send[int](p, sel("runModal")) == nsModalResponseOK)
+			p.Send(sel("release"))
+		})
 		return
 	}
 	p.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
@@ -115,7 +124,7 @@ func (w *Window) sheet(p objc.ID, done func(ok bool)) {
 
 // Alert shows an alert as a sheet on the window and calls done, if not nil,
 // with the index in o.Buttons of the button pressed, or -1 if the window has
-// closed.
+// closed or the alert ended without a button.
 func (w *Window) Alert(o AlertOptions, done func(button int)) {
 	if !w.open {
 		if done != nil {
@@ -139,7 +148,7 @@ func (w *Window) Alert(o AlertOptions, done func(button int)) {
 	var block objc.Block
 	block = objc.NewBlock(func(_ objc.Block, result int) {
 		if done != nil {
-			done(result - nsAlertFirstButton)
+			done(alertButton(result, len(buttons)))
 		}
 		Post(func() {
 			block.Release()
@@ -149,6 +158,15 @@ func (w *Window) Alert(o AlertOptions, done func(button int)) {
 	a.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
 }
 
+// alertButton returns the index of the button an alert's result names, or
+// -1 if it names none, as when the sheet was ended some other way.
+func alertButton(result, buttons int) int {
+	if i := result - nsAlertFirstButton; i >= 0 && i < buttons {
+		return i
+	}
+	return -1
+}
+
 // PickColor shows the system colour panel starting at initial, and calls
 // changed each time the user picks a colour, until PickColor is called
 // again.
@@ -156,7 +174,7 @@ func (w *Window) PickColor(initial gfx.Color, changed func(gfx.Color)) {
 	p := class("NSColorPanel").Send(sel("sharedColorPanel"))
 	colorChanged = nil
 	p.Send(sel("setShowsAlpha:"), true)
-	p.Send(sel("setColor:"), nsColor(initial))
+	p.Send(sel("setColor:"), nsColorAlpha(initial))
 	colorChanged = changed
 	p.Send(sel("setTarget:"), app.delegate)
 	p.Send(sel("setAction:"), sel("stColor:"))

@@ -18,6 +18,10 @@ type imeState struct {
 	key      objc.ID
 	consumed bool
 	marked   string
+	// committed is composed text that commitMarked inserted itself. Told
+	// the composition is over, an input method may insert it again, and
+	// that second copy is dropped.
+	committed string
 }
 
 func (w *Window) textActive() bool {
@@ -29,6 +33,7 @@ func (w *Window) textActive() bool {
 }
 
 func (w *Window) keyDown(self, ev objc.ID) {
+	w.ime.committed = ""
 	if w.ime.marked != "" && !w.textActive() {
 		// Focus left the text field mid-composition: end it rather than
 		// sending the next keys through the input method.
@@ -60,6 +65,12 @@ func nsText(s objc.ID) string {
 }
 
 func (w *Window) insertText(s string) {
+	if c := w.ime.committed; c != "" {
+		w.ime.committed = ""
+		if s == c && w.ime.key == 0 && w.ime.marked == "" {
+			return
+		}
+	}
 	hadMarked := w.ime.marked != ""
 	w.ime.marked = ""
 	if ev := w.ime.key; ev != 0 && !hadMarked {
@@ -77,17 +88,35 @@ func (w *Window) insertText(s string) {
 // commitMarked finishes any composition in progress as typed text, as a
 // click elsewhere should, and tells the input method it is over.
 func (w *Window) commitMarked() {
-	if w.ime.marked == "" {
+	text := w.ime.marked
+	if text == "" {
 		return
 	}
-	w.insertText(w.ime.marked)
+	w.insertText(text)
+	// Input methods built on InputMethodKit answer by committing the
+	// composition, inserting the same text again.
+	w.ime.committed = text
 	w.view.Send(sel("inputContext")).Send(sel("discardMarkedText"))
 }
 
 func (w *Window) setMarked(s string) {
+	w.ime.committed = ""
 	w.ime.marked = s
 	w.ime.consumed = true
 	w.dispatch(0, input.Event{Kind: input.Compose, Text: s})
+}
+
+// utf16Len returns the length of s in UTF-16 code units, the unit of
+// NSRange.
+func utf16Len(s string) uint {
+	n := uint(0)
+	for _, r := range s {
+		n++
+		if r >= 0x10000 {
+			n++
+		}
+	}
+	return n
 }
 
 func (w *Window) command() {
@@ -152,7 +181,7 @@ func imeMethods() []objc.MethodDef {
 		}},
 		{Cmd: sel("markedRange"), Fn: func(self objc.ID, _ objc.SEL) nsRange {
 			if w := view(self); w != nil && w.ime.marked != "" {
-				return nsRange{Loc: 0, Len: uint(len([]rune(w.ime.marked)))}
+				return nsRange{Loc: 0, Len: utf16Len(w.ime.marked)}
 			}
 			return nsRange{Loc: nsNotFound}
 		}},

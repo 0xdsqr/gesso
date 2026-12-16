@@ -10,4 +10,7 @@
 // Everything except [Post] and [Window.InvalidateAfter] must be called on the
 // main goroutine, which the package locks to the main thread when it is
 // imported.
+//
+// Strings handed to the system, such as titles and clipboard text, may hold
+// anything: bytes that are not valid UTF-8 become U+FFFD.
 package platform
