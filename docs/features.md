@@ -17,7 +17,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Keyboard focus.** Focus rings, Tab and Shift-Tab navigation, and shortcuts scoped to the focused view.
 - [x] **Theming.** Light and dark tokens, spacing and type scales as one theme API.
 - [x] **Text editing.** Selection with mouse and keyboard, word and line selection, undo and redo, and multi-line text areas.
-- [x] **Images and icons.** PNG and JPEG with high-quality cached scaling, cover and contain fitting and rounded corners; SVG icons that take the text colour.
+- [x] **Images and icons.** PNG and JPEG with high-quality cached scaling, cover and contain fitting and rounded corners; SVG icons that take the text colour, with linear and radial gradients.
 - [x] **Node reuse.** Nodes, child lists and handlers come from two per-window arenas that alternate each frame, so a frame allocates only the closures the app creates.
 - [x] **Native dialogs.** File open and save panels with type filters, alerts and the colour picker, shown as sheets on the window.
 - [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling.
@@ -30,7 +30,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
 - [x] **Drag out.** Drag files and text from the app into other apps.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
-- [ ] **App packaging.** Build a signed and notarized `.app` with its icon from Nix.
+- [x] **App packaging.** Build an `.app` with its icon and signature in plain Go, on any system or from Nix. Signing with a certificate and notarizing go through Apple's tools and have not been tried with a real certificate yet. See [packaging](packaging.md).
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
 - [ ] **Windows.** Win32 windows, input and clipboard.
 - [ ] **GPU rendering.** An optional Metal backend for large or animated windows.
