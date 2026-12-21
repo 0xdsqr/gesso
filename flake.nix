@@ -36,12 +36,28 @@
     in
     {
       packages = forAllSystems (
-        { pkgs, ... }:
+        { pkgs, system }:
         {
           benchstat = pkgs.callPackage ./nix/benchstat.nix { };
           gesso = pkgs.callPackage ./nix/go.nix { };
         }
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          gallery-app = self.lib.macApp pkgs {
+            name = "Gesso Gallery";
+            id = "dev.gesso.gallery";
+            icon = ./docs/assets/logo.svg;
+            programs = [ "${self.packages.${system}.gesso}/bin/gallery" ];
+          };
+        }
       );
+
+      # macApp pkgs { name, id, programs, ... } packages a program as a macOS
+      # application; nix/mac-app.nix lists its arguments.
+      lib.macApp =
+        pkgs:
+        pkgs.callPackage ./nix/mac-app.nix {
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) gesso;
+        };
 
       apps =
         nixpkgs.lib.recursiveUpdate
@@ -121,6 +137,9 @@
         {
           formatting = (treefmtFor pkgs).config.build.check self;
           inherit (self.packages.${system}) benchstat gesso;
+        }
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          inherit (self.packages.${system}) gallery-app;
         }
       );
     };

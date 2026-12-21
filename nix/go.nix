@@ -17,6 +17,7 @@ buildGoModule {
   # There is nothing to fetch: gesso has no dependencies.
   vendorHash = null;
   subPackages = [
+    "cmd/bundle"
     "cmd/launchbench"
     "examples/diff"
     "examples/gallery"

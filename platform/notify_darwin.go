@@ -52,7 +52,8 @@ func notificationCenter() (objc.ID, error) {
 // [Options.Ready] or later, on the main goroutine, where done runs too.
 //
 // Only a signed application bundle can send notifications; see
-// [ErrNotBundled]. An ad hoc signature (codesign -s -) is enough, but macOS
+// [ErrNotBundled]. The command github.com/0xdsqr/gesso/cmd/bundle makes one,
+// and the ad hoc signature it gives is enough, but macOS
 // turns away apps in temporary folders with [ErrNotificationsOff].
 func Notify(n Notification, done func(error)) {
 	finish := func(err error) {

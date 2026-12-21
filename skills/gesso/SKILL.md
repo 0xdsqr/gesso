@@ -84,6 +84,7 @@ Overlays: `cx.Overlay(ui.Overlay{Anchor: key, Place: ui.BelowEnd, OnDismiss: clo
 - `w.OpenFile`, `w.SaveFile`, `w.Alert`, `w.PickColor` on the `*platform.Window` that `app.Options.Ready` gives you show native dialogs. They call back later on the main goroutine; change state there, then `w.Invalidate()`.
 - `platform.NewStatusItem(platform.StatusItemOptions{Icon: canvas, Menu: func() []platform.MenuItem {...}})` adds a menu bar item. `Menu` runs each time it opens, so build it from state. For an app with no Dock icon, use `platform.Run` with `MenuBarOnly`.
 - `platform.Notify(platform.Notification{ID, Title, Body, Buttons}, done)` sends a notification; clicks arrive in `platform.Options.NotificationClicked`. It needs a signed `.app` bundle: under `go run`, `done` gets `platform.ErrNotBundled`.
+- `go run github.com/0xdsqr/gesso/cmd/bundle -name Chat -id com.example.chat -icon icon.svg ./cmd/chat` makes `Chat.app`, signed for this Mac. `-arch arm64,amd64` makes it universal; `-sign` and `-notarize` prepare it for other people (see `docs/packaging.md`).
 
 ## Theme
 

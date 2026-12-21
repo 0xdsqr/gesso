@@ -72,6 +72,14 @@ CGO_ENABLED=0 go build ./...
 
 Gesso needs Go 1.26 or later and runs on macOS today; Linux and Windows are next. Nothing else is needed to build: no C compiler, no SDKs, no frameworks to link.
 
+## Ship it
+
+```sh
+go run github.com/0xdsqr/gesso/cmd/bundle -name Chat -id com.example.chat -icon icon.svg ./cmd/chat
+```
+
+That makes `Chat.app`, with its icon and a signature, in plain Go: no Xcode, and it works from Linux or inside a Nix build too. See [docs/packaging.md](docs/packaging.md) for universal apps, Nix, and signing and notarizing for other people's Macs.
+
 ## Features
 
 - **Pure Go, zero dependencies.** `go.mod` requires nothing, and CI fails if that changes. Gesso talks to macOS, fills shapes and reads fonts with [its own code](internal).
