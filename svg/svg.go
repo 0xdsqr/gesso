@@ -2,9 +2,10 @@
 // [gfx.Canvas].
 //
 // It understands paths, rectangles, circles, ellipses, lines, polylines and
-// polygons with solid fills and strokes, fill rules, opacity, and
-// transforms. Gradients, clip paths, masks, text and CSS stylesheets are
-// ignored.
+// polygons, filled and stroked with solid colours or linear and radial
+// gradients, with fill rules, opacity, and transforms. Clip paths, masks,
+// filters, text and CSS stylesheets are ignored, and so are the focus and
+// repeating of gradients.
 package svg
 
 import (
@@ -47,11 +48,14 @@ const (
 	paintNone paintKind = iota
 	paintCurrent
 	paintColor
+	paintGradient
 )
 
 type paint struct {
 	kind paintKind
 	col  gfx.Color
+	id   string    // of the gradient
+	grad *gradient // found once the whole file is read
 }
 
 type seg struct {
@@ -74,6 +78,8 @@ type shape struct {
 	fillOp  float32
 	strokeO float32
 	evenOdd bool
+	m       matrix    // from the shape's own coordinates to the icon's
+	box     geom.Rect // around the shape in its own coordinates
 }
 
 type style struct {
@@ -123,6 +129,8 @@ func Parse(data []byte) (*Icon, error) {
 	stack := []style{{fill: paint{kind: paintColor, col: gfx.Color{A: 255}}, width: 1, opacity: 1, fillOp: 1, strokeOp: 1, m: identity}}
 	skip := 0
 	seen := false
+	gradients := map[string]*gradient{}
+	var open *gradient
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -133,6 +141,16 @@ func Parse(data []byte) (*Icon, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			// Gradients count wherever they are, though usually in defs.
+			switch t.Name.Local {
+			case "linearGradient", "radialGradient":
+				open = &gradient{attrs: attrMap(t.Attr), radial: t.Name.Local == "radialGradient"}
+				gradients[open.attrs["id"]] = open
+			case "stop":
+				if open != nil {
+					open.addStop(attrMap(t.Attr))
+				}
+			}
 			if skip > 0 {
 				skip++
 				continue
@@ -167,6 +185,9 @@ func Parse(data []byte) (*Icon, error) {
 				ic.add(st, polySegs(attrs["points"], t.Name.Local == "polygon"))
 			}
 		case xml.EndElement:
+			if n := t.Name.Local; n == "linearGradient" || n == "radialGradient" {
+				open = nil
+			}
 			if skip > 0 {
 				skip--
 				continue
@@ -181,6 +202,20 @@ func Parse(data []byte) (*Icon, error) {
 	}
 	if ic.vb.Empty() {
 		return nil, errors.New("svg: missing viewBox or size")
+	}
+	for i := range ic.shapes {
+		for _, p := range []*paint{&ic.shapes[i].fill, &ic.shapes[i].stroke} {
+			if p.kind != paintGradient {
+				continue
+			}
+			// Without its gradient a paint is its fallback colour, if any.
+			if p.grad = resolve(gradients, p.id); p.grad == nil {
+				p.kind = paintColor
+				if p.col.A == 0 {
+					p.kind = paintNone
+				}
+			}
+		}
 	}
 	return ic, nil
 }
@@ -234,10 +269,63 @@ func inherit(st style, a map[string]string) style {
 	return st
 }
 
+// bounds returns the box around the segments.
+func bounds(segs []seg) geom.Rect {
+	x0, y0 := float32(math.Inf(1)), float32(math.Inf(1))
+	x1, y1 := -x0, -y0
+	add := func(p geom.Point) {
+		x0, y0, x1, y1 = min(x0, p.X), min(y0, p.Y), max(x1, p.X), max(y1, p.Y)
+	}
+	var at geom.Point
+	for _, s := range segs {
+		switch s.op {
+		case opClose:
+			continue
+		case opCubic:
+			// A curve reaches furthest where it turns back.
+			for _, t := range append(turns(at.X, s.pts[0].X, s.pts[1].X, s.pts[2].X), turns(at.Y, s.pts[0].Y, s.pts[1].Y, s.pts[2].Y)...) {
+				u := 1 - t
+				a, b, c, d := u*u*u, 3*u*u*t, 3*u*t*t, t*t*t
+				add(geom.Point{
+					X: a*at.X + b*s.pts[0].X + c*s.pts[1].X + d*s.pts[2].X,
+					Y: a*at.Y + b*s.pts[0].Y + c*s.pts[1].Y + d*s.pts[2].Y,
+				})
+			}
+			at = s.pts[2]
+		default:
+			at = s.pts[0]
+		}
+		add(at)
+	}
+	return geom.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+// turns returns where along a cubic curve, between 0 and 1, one of its
+// coordinates changes direction.
+func turns(p0, p1, p2, p3 float32) []float32 {
+	a, b, c := float64(p3-3*p2+3*p1-p0), float64(2*(p2-2*p1+p0)), float64(p1-p0)
+	var out []float32
+	add := func(t float64) {
+		if t > 0 && t < 1 {
+			out = append(out, float32(t))
+		}
+	}
+	if math.Abs(a) < 1e-9 {
+		add(-c / b)
+		return out
+	}
+	if d := b*b - 4*a*c; d >= 0 {
+		add((-b + math.Sqrt(d)) / (2 * a))
+		add((-b - math.Sqrt(d)) / (2 * a))
+	}
+	return out
+}
+
 func (ic *Icon) add(st style, segs []seg) {
 	if len(segs) == 0 {
 		return
 	}
+	box := bounds(segs)
 	for i := range segs {
 		n := 1
 		if segs[i].op == opCubic {
@@ -247,14 +335,14 @@ func (ic *Icon) add(st style, segs []seg) {
 			segs[i].pts[k] = st.m.apply(segs[i].pts[k])
 		}
 	}
-	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, width: st.width * st.m.scale(), fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd}
+	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, width: st.width * st.m.scale(), fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd, m: st.m, box: box}
 	if sh.width <= 0 {
 		sh.stroke.kind = paintNone
 	}
 	if sh.fill.kind == paintNone && sh.stroke.kind == paintNone {
 		return
 	}
-	if sh.fill.kind == paintColor || sh.stroke.kind == paintColor {
+	if sh.fill.kind >= paintColor || sh.stroke.kind >= paintColor {
 		ic.mono = false
 	}
 	ic.shapes = append(ic.shapes, sh)
@@ -305,6 +393,15 @@ func parsePaint(s string, parent paint) paint {
 		return paint{kind: paintCurrent}
 	case s == "inherit":
 		return parent
+	case strings.HasPrefix(s, "url("):
+		id, rest, ok := strings.Cut(s[4:], ")")
+		if !ok {
+			return parent
+		}
+		return paint{
+			kind: paintGradient, id: strings.TrimPrefix(strings.Trim(id, `"' `), "#"),
+			col: parsePaint(rest, paint{}).col,
+		}
 	case strings.HasPrefix(s, "#"):
 		h := s[1:]
 		if len(h) == 3 {
@@ -533,12 +630,20 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 				p.Close()
 			}
 		}
-		if sh.fill.kind != paintNone {
-			c.FillPath(&p, pick(sh.fill, sh.fillOp))
+		paint := func(p paint, op float32, draw func(c *gfx.Canvas, col gfx.Color)) {
+			switch p.kind {
+			case paintNone:
+			case paintGradient:
+				mask := gfx.NewCanvas(rw, rh, 1)
+				draw(mask, white.WithAlpha(op))
+				o := tr(geom.Point{})
+				p.grad.shade(c, mask, matrix{float32(s), 0, 0, float32(s), o.X, o.Y}.mul(sh.m), sh.box)
+			default:
+				draw(c, pick(p, op))
+			}
 		}
-		if sh.stroke.kind != paintNone {
-			c.StrokePath(&p, sh.width*float32(s), pick(sh.stroke, sh.strokeO))
-		}
+		paint(sh.fill, sh.fillOp, func(c *gfx.Canvas, col gfx.Color) { c.FillPath(&p, col) })
+		paint(sh.stroke, sh.strokeO, func(c *gfx.Canvas, col gfx.Color) { c.StrokePath(&p, sh.width*float32(s), col) })
 	}
 	pix := c.Pix
 	if ic.mono {
