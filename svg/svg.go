@@ -54,8 +54,11 @@ const (
 type paint struct {
 	kind paintKind
 	col  gfx.Color
-	id   string    // of the gradient
-	grad *gradient // found once the whole file is read
+
+	// For a gradient:
+	id       string
+	fallback paintKind // what to do without it; the colour is col
+	grad     *gradient // found once the whole file is read
 }
 
 type seg struct {
@@ -209,11 +212,8 @@ func Parse(data []byte) (*Icon, error) {
 				continue
 			}
 			// Without its gradient a paint is its fallback colour, if any.
-			if p.grad = resolve(gradients, p.id); p.grad == nil {
-				p.kind = paintColor
-				if p.col.A == 0 {
-					p.kind = paintNone
-				}
+			if p.grad = resolve(gradients, p.id, ic.vb); p.grad == nil {
+				p.kind = p.fallback
 			}
 		}
 	}
@@ -247,13 +247,13 @@ func inherit(st style, a map[string]string) style {
 		st.width = parseLen(v)
 	}
 	if v, ok := a["opacity"]; ok {
-		st.opacity *= parseLen(v)
+		st.opacity *= fraction(v, 1)
 	}
 	if v, ok := a["fill-opacity"]; ok {
-		st.fillOp = parseLen(v)
+		st.fillOp = fraction(v, 1)
 	}
 	if v, ok := a["stroke-opacity"]; ok {
-		st.strokeOp = parseLen(v)
+		st.strokeOp = fraction(v, 1)
 	}
 	if v, ok := a["fill-rule"]; ok {
 		switch v {
@@ -378,10 +378,27 @@ func floats(s string) []float32 {
 	}
 }
 
-var named = map[string]gfx.Color{
-	"black": {A: 255}, "white": {R: 255, G: 255, B: 255, A: 255},
-	"red": {R: 255, A: 255}, "green": {G: 128, A: 255}, "blue": {B: 255, A: 255},
-	"gray": {R: 128, G: 128, B: 128, A: 255}, "grey": {R: 128, G: 128, B: 128, A: 255},
+// parseRGB parses rgb(r, g, b) and rgba(r, g, b, a), whose parts may be
+// percentages and separated by commas, spaces or a slash.
+func parseRGB(s string) (gfx.Color, bool) {
+	_, s, _ = strings.Cut(s, "(")
+	s, _, ok := strings.Cut(s, ")")
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == '/' || r == ' ' })
+	if !ok || len(parts) != 3 && len(parts) != 4 {
+		return gfx.Color{}, false
+	}
+	var v [4]uint8
+	v[3] = 255
+	for i, p := range parts {
+		f := parseLen(p)
+		if strings.HasSuffix(p, "%") {
+			f = fraction(p, 0) * 255
+		} else if i == 3 {
+			f *= 255
+		}
+		v[i] = uint8(min(max(f, 0), 255) + 0.5)
+	}
+	return gfx.Color{R: v[0], G: v[1], B: v[2], A: v[3]}, true
 }
 
 func parsePaint(s string, parent paint) paint {
@@ -398,28 +415,32 @@ func parsePaint(s string, parent paint) paint {
 		if !ok {
 			return parent
 		}
-		return paint{
-			kind: paintGradient, id: strings.TrimPrefix(strings.Trim(id, `"' `), "#"),
-			col: parsePaint(rest, paint{}).col,
-		}
+		f := parsePaint(rest, paint{})
+		return paint{kind: paintGradient, id: strings.TrimPrefix(strings.Trim(id, `"' `), "#"), fallback: f.kind, col: f.col}
 	case strings.HasPrefix(s, "#"):
 		h := s[1:]
-		if len(h) == 3 {
-			h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
+		if len(h) == 3 || len(h) == 4 {
+			long := make([]byte, 0, 8)
+			for i := range len(h) {
+				long = append(long, h[i], h[i])
+			}
+			h = string(long)
+		}
+		if len(h) == 6 {
+			h += "ff"
 		}
 		v, err := strconv.ParseUint(h, 16, 32)
-		if err != nil || len(h) != 6 {
+		if err != nil || len(h) != 8 {
 			return parent
 		}
-		return paint{kind: paintColor, col: gfx.Hex(uint32(v))}
-	case strings.HasPrefix(s, "rgb(") && strings.HasSuffix(s, ")"):
-		f := floats(s[4 : len(s)-1])
-		if len(f) != 3 {
-			return parent
+		return paint{kind: paintColor, col: gfx.Hex(uint32(v >> 8)).WithAlpha(float32(v&0xFF) / 255)}
+	case strings.HasPrefix(s, "rgb(") || strings.HasPrefix(s, "rgba("):
+		if col, ok := parseRGB(s); ok {
+			return paint{kind: paintColor, col: col}
 		}
-		return paint{kind: paintColor, col: gfx.Color{R: uint8(f[0]), G: uint8(f[1]), B: uint8(f[2]), A: 255}}
+		return parent
 	}
-	if c, ok := named[strings.ToLower(s)]; ok {
+	if c, ok := named()[strings.ToLower(s)]; ok {
 		return paint{kind: paintColor, col: c}
 	}
 	return parent
@@ -637,7 +658,7 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 				mask := gfx.NewCanvas(rw, rh, 1)
 				draw(mask, white.WithAlpha(op))
 				o := tr(geom.Point{})
-				p.grad.shade(c, mask, matrix{float32(s), 0, 0, float32(s), o.X, o.Y}.mul(sh.m), sh.box)
+				p.grad.shade(c, mask, matrix{float32(s), 0, 0, float32(s), o.X, o.Y}.mul(sh.m), sh.box, col)
 			default:
 				draw(c, pick(p, op))
 			}

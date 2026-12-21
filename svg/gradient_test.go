@@ -2,6 +2,7 @@ package svg
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -62,6 +63,23 @@ func TestGradients(t *testing.T) {
 			"no length", `<linearGradient id="g" x2="0">` + redBlue + `</linearGradient>` + rect("url(#g)"),
 			map[at]gfx.Color{{0, 50}: blue, {99, 50}: blue},
 		},
+		{
+			"percentages of the page", `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0%" x2="100%">` + redBlue + `</linearGradient><rect width="50" height="100" fill="url(#g)"/>`,
+			map[at]gfx.Color{{0, 50}: red, {49, 50}: {R: 129, B: 126, A: 255}},
+		},
+		{
+			"defaults on the page", `<radialGradient id="g" gradientUnits="userSpaceOnUse">` + redBlue + `</radialGradient><rect width="51" height="100" fill="url(#g)"/>`,
+			map[at]gfx.Color{{50, 50}: red, {25, 50}: {R: 130, B: 125, A: 255}, {0, 50}: blue},
+		},
+		{
+			"fading out", `<linearGradient id="g"><stop stop-color="orange"/><stop offset="1" stop-color="transparent"/></linearGradient>` + rect("url(#g)"),
+			map[at]gfx.Color{{0, 50}: {R: 254, G: 165, A: 254}, {99, 50}: {A: 1}},
+		},
+		{
+			"the icon's colour", `<linearGradient id="g"><stop stop-color="currentColor"/><stop offset="1" stop-color="currentColor" stop-opacity="50%"/></linearGradient>` + rect("url(#g)"),
+			map[at]gfx.Color{{0, 50}: {G: 255, A: 255}, {99, 50}: {G: 128, A: 128}},
+		},
+		{"missing, with the icon's colour", rect("url(#nope) currentColor"), map[at]gfx.Color{{50, 50}: {G: 255, A: 255}}},
 		{"missing", rect("url(#nope)"), map[at]gfx.Color{{50, 50}: {}}},
 		{"missing, with a fallback", rect("url(#nope) blue"), map[at]gfx.Color{{50, 50}: blue}},
 		{"no stops", `<linearGradient id="g"/>` + rect("url(#g) red"), map[at]gfx.Color{{50, 50}: red}},
@@ -84,6 +102,29 @@ func TestGradients(t *testing.T) {
 					break
 				}
 			}
+		}
+	}
+}
+
+func TestPaints(t *testing.T) {
+	for s, want := range map[string]gfx.Color{
+		"#f80": {R: 255, G: 136, A: 255}, "#F808": {R: 255, G: 136, A: 136}, "#11223344": {R: 17, G: 34, B: 51, A: 68},
+		"rgb(1, 2, 3)": {R: 1, G: 2, B: 3, A: 255}, "rgb(100%,0%,50%)": {R: 255, B: 128, A: 255},
+		"rgba(1,2,3,.5)": {R: 1, G: 2, B: 3, A: 128}, "rgb(1 2 3 / 50%)": {R: 1, G: 2, B: 3, A: 128},
+		"rgb(300,-5,0)": {R: 255, A: 255}, "Orange": {R: 255, G: 165, A: 255}, "rebeccapurple": {R: 102, G: 51, B: 153, A: 255},
+		// Not colours, so the parent's stays.
+		"#12": {R: 9, A: 9}, "#12345g": {R: 9, A: 9}, "rgb(1,2)": {R: 9, A: 9}, "rgb(1,2,3": {R: 9, A: 9}, "nope": {R: 9, A: 9},
+	} {
+		if got := parsePaint(s, paint{kind: paintColor, col: gfx.Color{R: 9, A: 9}}); got.kind != paintColor || got.col != want {
+			t.Errorf("%q is %v, want %v", s, got.col, want)
+		}
+	}
+	if n := len(named()); n != 148 {
+		t.Errorf("%d colour names", n)
+	}
+	for _, f := range strings.Fields(colourNames) {
+		if c, ok := named()[f]; ok && c.A != 255 {
+			t.Errorf("%s is %v", f, c)
 		}
 	}
 }

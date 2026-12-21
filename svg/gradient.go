@@ -2,6 +2,7 @@ package svg
 
 import (
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -23,24 +24,26 @@ type gradient struct {
 }
 
 type stop struct {
-	at  float32
-	col [4]float32 // not premultiplied, 0 to 255
+	at      float32
+	col     [4]float32 // not premultiplied, 0 to 255
+	current bool       // the icon's colour, with the alpha in col
 }
 
 func (g *gradient) addStop(a map[string]string) {
-	col := gfx.Color{A: 255}
-	if p := parsePaint(a["stop-color"], paint{}); p.kind == paintColor {
-		col = p.col
+	s := stop{col: [4]float32{3: 255}, at: min(max(fraction(a["offset"], 0), 0), 1)}
+	switch p := parsePaint(a["stop-color"], paint{kind: paintColor, col: gfx.Color{A: 255}}); p.kind {
+	case paintColor:
+		s.col = [4]float32{float32(p.col.R), float32(p.col.G), float32(p.col.B), float32(p.col.A)}
+	case paintCurrent:
+		s.current = true
+	case paintNone:
+		s.col[3] = 0
 	}
-	op := float32(1)
-	if v, ok := a["stop-opacity"]; ok {
-		op = min(max(parseLen(v), 0), 1)
-	}
-	at := min(max(fraction(a["offset"], 0), 0), 1)
+	s.col[3] *= min(max(fraction(a["stop-opacity"], 1), 0), 1)
 	if n := len(g.stops); n > 0 {
-		at = max(at, g.stops[n-1].at)
+		s.at = max(s.at, g.stops[n-1].at)
 	}
-	g.stops = append(g.stops, stop{at, [4]float32{float32(col.R), float32(col.G), float32(col.B), 255 * op}})
+	g.stops = append(g.stops, s)
 }
 
 // fraction parses a number or a percentage, or returns def if s is empty.
@@ -55,9 +58,9 @@ func fraction(s string, def float32) float32 {
 }
 
 // resolve works out the gradient called id, which may take what it does not
-// say itself from another. It returns nil if there is no such gradient or it
-// has no colours.
-func resolve(all map[string]*gradient, id string) *gradient {
+// say itself from another, in an icon with the view box vb. It returns nil if
+// there is no such gradient or it has no colours.
+func resolve(all map[string]*gradient, id string, vb geom.Rect) *gradient {
 	first := all[id]
 	if first == nil {
 		return nil
@@ -85,21 +88,37 @@ func resolve(all map[string]*gradient, id string) *gradient {
 		radial: first.radial, stops: stops, m: parseTransform(attrs["gradientTransform"]),
 		userSpace: attrs["gradientUnits"] == "userSpaceOnUse",
 	}
-	get := func(k string, def float32) float32 { return fraction(attrs[k], def) }
+	// Percentages are of the shape's box or, in the page's coordinates, of the
+	// view box, and so are the defaults.
+	w, h, diagonal := float32(1), float32(1), float32(1)
+	if out.userSpace {
+		w, h = vb.W, vb.H
+		diagonal = float32(math.Sqrt(float64(w*w+h*h) / 2))
+	}
+	get := func(k string, def, whole float32) float32 {
+		v, ok := attrs[k]
+		if !ok || v == "" {
+			return def * whole
+		}
+		if strings.HasSuffix(v, "%") {
+			return fraction(v, 0) * whole
+		}
+		return parseLen(v)
+	}
 	if out.radial {
-		out.a = geom.Point{X: get("cx", 0.5), Y: get("cy", 0.5)}
-		out.r = get("r", 0.5)
+		out.a = geom.Point{X: get("cx", 0.5, w), Y: get("cy", 0.5, h)}
+		out.r = get("r", 0.5, diagonal)
 	} else {
-		out.a = geom.Point{X: get("x1", 0), Y: get("y1", 0)}
-		out.b = geom.Point{X: get("x2", 1), Y: get("y2", 0)}
+		out.a = geom.Point{X: get("x1", 0, w), Y: get("y1", 0, h)}
+		out.b = geom.Point{X: get("x2", 1, w), Y: get("y2", 0, h)}
 	}
 	return out
 }
 
-// colour returns the colour at t along the gradient.
-func (g *gradient) colour(t float32) [4]float32 {
-	prev := g.stops[0]
-	for _, s := range g.stops {
+// colour returns the colour at t along the stops.
+func colour(stops []stop, t float32) [4]float32 {
+	prev := stops[0]
+	for _, s := range stops {
 		if t < s.at {
 			if s.at <= prev.at {
 				return prev.col
@@ -131,8 +150,8 @@ func (m matrix) invert() (matrix, bool) {
 
 // shade paints the mask onto c in the gradient's colours. toPixels goes from
 // the shape's coordinates to pixels, and box is around the shape in its own
-// coordinates.
-func (g *gradient) shade(c, mask *gfx.Canvas, toPixels matrix, box geom.Rect) {
+// coordinates. Stops in the icon's own colour take col.
+func (g *gradient) shade(c, mask *gfx.Canvas, toPixels matrix, box geom.Rect, col gfx.Color) {
 	m := toPixels
 	if !g.userSpace {
 		if box.W <= 0 || box.H <= 0 {
@@ -152,9 +171,15 @@ func (g *gradient) shade(c, mask *gfx.Canvas, toPixels matrix, box geom.Rect) {
 	}
 	// Colours at 512 steps look the same as calculating each pixel's.
 	const steps = 512
+	stops := slices.Clone(g.stops)
+	for i, s := range stops {
+		if s.current {
+			stops[i].col = [4]float32{float32(col.R), float32(col.G), float32(col.B), float32(col.A) * s.col[3] / 255}
+		}
+	}
 	var table [steps + 1][4]float32
 	for i := range table {
-		table[i] = g.colour(float32(i) / steps)
+		table[i] = colour(stops, float32(i)/steps)
 	}
 	for y := range mask.Height {
 		row := mask.Pix[y*mask.Stride:]
