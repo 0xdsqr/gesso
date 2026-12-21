@@ -227,6 +227,7 @@ const (
 	VoidSEL          Signature = "v@::"
 	VoidIDRange      Signature = "v@:@" + rangeType
 	VoidIDRangeRange Signature = "v@:@" + rangeType + rangeType
+	VoidIDIDBlock    Signature = "v@:@@@?"
 	VoidIDPointUint  Signature = "v@:@" + pointType + "Q"
 	Bool             Signature = "B@:"
 	BoolID           Signature = "B@:@"

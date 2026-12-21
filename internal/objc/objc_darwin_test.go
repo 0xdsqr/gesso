@@ -459,3 +459,15 @@ func BenchmarkCallback(b *testing.B) {
 		sort.Call(unsafe.Pointer(&v[0]), 2, 8, cmp)
 	}
 }
+
+func TestInvoke(t *testing.T) {
+	var got []any
+	b := NewBlock(func(m *Msg) { got = append(got, m.Uint(), m.Bool(), m.Bool()) })
+	defer b.Free()
+	ID(unsafe.Pointer(b)).Invoke(uint(7), true, false)
+	// C leaves whatever it likes above the byte of a BOOL.
+	ID(unsafe.Pointer(b)).Invoke(uint(8), uint(0xFFFFFF00), uint(0xFF01))
+	if want := []any{uint(7), true, false, uint(8), false, true}; !slices.Equal(got, want) {
+		t.Errorf("block got %v, want %v", got, want)
+	}
+}

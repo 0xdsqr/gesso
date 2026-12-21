@@ -37,6 +37,34 @@ func Bundled() bool { return false }
 // SetAppIcon does nothing.
 func SetAppIcon(*gfx.Canvas) {}
 
+// StatusItem is a menu bar item that is never shown.
+type StatusItem struct{}
+
+// NewStatusItem returns an item that is never shown.
+func NewStatusItem(StatusItemOptions) *StatusItem { return &StatusItem{} }
+
+// SetTitle does nothing.
+func (*StatusItem) SetTitle(string) {}
+
+// SetIcon does nothing.
+func (*StatusItem) SetIcon(*gfx.Canvas) {}
+
+// SetTooltip does nothing.
+func (*StatusItem) SetTooltip(string) {}
+
+// Remove does nothing.
+func (*StatusItem) Remove() {}
+
+// Notify calls done, if not nil, with [errors.ErrUnsupported].
+func Notify(_ Notification, done func(error)) {
+	if done != nil {
+		done(errors.ErrUnsupported)
+	}
+}
+
+// RemoveNotifications does nothing.
+func RemoveNotifications(...string) {}
+
 // Quit does nothing.
 func Quit() {}
 

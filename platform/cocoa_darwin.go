@@ -7,11 +7,13 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/internal/objc"
 )
 
 const (
 	nsActivationPolicyRegular    = 0
+	nsActivationPolicyAccessory  = 1
 	nsBackingStoreBuffered       = 2
 	nsWindowTitleHidden          = 1
 	nsTerminateCancel            = 0
@@ -166,6 +168,14 @@ func goString(s objc.ID) string {
 		}
 	}
 	return string(unsafe.Slice(p, n))
+}
+
+// nsImage returns an autoreleased NSImage of the canvas, w by h points.
+func nsImage(c *gfx.Canvas, w, h float64) objc.ID {
+	img := cgImageWith(c.Pix, c.Width, c.Height, c.Stride, cgImageAlphaPremultipliedLast)
+	defer cgImageRelease.Call(img)
+	return class("NSImage").Send(sel("alloc")).Send(sel("initWithCGImage:size:"),
+		objc.ID(img), objc.Size{W: w, H: h}).Send(sel("autorelease"))
 }
 
 func cgImage(pix []byte, w, h, stride int) uintptr {

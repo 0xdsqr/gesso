@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -98,26 +99,34 @@ func live() error {
 		check("clipboard", ClipboardText() == "gesso ✓")
 		SetClipboardText(old)
 
+		statusItem(check)
+
 		w.SetCursor(input.CursorText)
 		w.SetAppearance(true, gfx.Color{R: 20, G: 20, B: 24, A: 255})
 		w.Alert(AlertOptions{Message: "Testing", Buttons: []string{"Yes", "No"}}, func(b int) {
 			check(fmt.Sprintf("alert button %d", b), b == 1)
 			before := draws
 			w.RequestFrame()
-			time.AfterFunc(300*time.Millisecond, func() {
-				Post(func() {
-					// The system stops display links for windows nobody can see.
-					const visible = 1 << 1
-					if w.ns.Uint(sel("occlusionState"))&visible != 0 {
-						check("display link drew a frame", draws > before)
-					} else {
-						fmt.Println("live: the window is hidden, so animation was not tested")
-					}
-					w.Close()
-					check("closed", !w.IsOpen())
-					Quit()
-				})
-			})
+			asked := time.Now()
+			var wait func()
+			wait = func() {
+				// The system stops display links for windows nobody can see.
+				const visible = 1 << 1
+				switch {
+				case draws > before:
+				case w.ns.Uint(sel("occlusionState"))&visible == 0:
+					fmt.Println("live: the window is hidden, so animation was not tested")
+				case time.Since(asked) < 3*time.Second:
+					time.AfterFunc(10*time.Millisecond, func() { Post(wait) })
+					return
+				default:
+					fail("the display link drew no frame")
+				}
+				w.Close()
+				check("closed", !w.IsOpen())
+				Quit()
+			}
+			wait()
 		})
 		time.AfterFunc(600*time.Millisecond, func() {
 			Post(func() { w.ns.Send(sel("endSheet:returnCode:"), w.ns.Send(sel("attachedSheet")), nsAlertFirstButton+1) })
@@ -147,5 +156,161 @@ func live() error {
 		return err
 	}
 	check("first frame", shown)
+	check("notifications", notified)
 	return failed
 }
+
+// statusItem adds an item to the menu bar, opens and uses its menu, and takes
+// it away again.
+func statusItem(check func(what string, ok bool)) {
+	var ran []string
+	run := func(name string) func() { return func() { ran = append(ran, name) } }
+	var s *StatusItem
+	opened := 0
+	s = NewStatusItem(StatusItemOptions{
+		Title: "gesso", Tooltip: "Testing", Icon: gfx.NewCanvas(36, 36, 2),
+		Menu: func() []MenuItem {
+			opened++
+			return []MenuItem{
+				{Title: fmt.Sprint("Opened ", opened), Disabled: true},
+				{Separator: true},
+				{Title: "More", Items: []MenuItem{{Title: "Inner", Checked: true, Run: run("inner")}}},
+				{Title: "Remove", Key: 'r', Mods: input.Command | input.Shift, Run: func() { run("remove")(); s.Remove() }},
+			}
+		},
+	})
+	img := s.button().Send(sel("image"))
+	size := s.button().Rect(sel("frame"))
+	check(fmt.Sprintf("status item %v", size), goString(s.button().Send(sel("title"))) == "gesso" &&
+		goString(s.button().Send(sel("toolTip"))) == "Testing" && img.Bool(sel("isTemplate")) && size.W > 18)
+	menu := s.ns.Send(sel("menu"))
+	open := func() { menu.Send(sel("delegate")).Send(sel("menuNeedsUpdate:"), menu) }
+	item := func(m objc.ID, i int) objc.ID { return m.Send(sel("itemAtIndex:"), i) }
+	open()
+	open()
+	check("status menu", menu.Int(sel("numberOfItems")) == 4 &&
+		goString(item(menu, 0).Send(sel("title"))) == "Opened 2" && !item(menu, 0).Bool(sel("isEnabled")) &&
+		item(menu, 1).Bool(sel("isSeparatorItem")) &&
+		goString(item(menu, 3).Send(sel("keyEquivalent"))) == "r" &&
+		item(menu, 3).Uint(sel("keyEquivalentModifierMask")) == nsModCommand|nsModShift)
+	sub := item(menu, 2).Send(sel("submenu"))
+	check("ticked item", item(sub, 0).Int(sel("state")) == 1)
+	sub.Send(sel("performActionForItemAtIndex:"), 0)
+	menu.Send(sel("performActionForItemAtIndex:"), 3)
+	check(fmt.Sprint("status menu ran ", ran), slices.Equal(ran, []string{"inner", "remove"}))
+	s.SetTitle("gone")
+	s.SetIcon(nil)
+	s.SetTooltip("")
+	s.Remove()
+	check("removed status item", len(statusItems) == 0)
+
+	s = NewStatusItem(StatusItemOptions{Title: "gesso", Click: run("click")})
+	s.button().Send(sel("performClick:"), objc.ID(0))
+	s.Remove()
+	check("status item click", ran[len(ran)-1] == "click")
+
+	Notify(Notification{Title: "gesso"}, func(err error) {
+		check(fmt.Sprint("notifying without a bundle: ", err), errors.Is(err, ErrNotBundled))
+	})
+	RemoveNotifications("none")
+	Post(func() { notifications(check) })
+}
+
+// notifications sends and clicks a notification with a stand-in for the
+// system's notification centre, which only an application bundle has.
+func notifications(check func(what string, ok bool)) {
+	if _, err := objc.Load("/System/Library/Frameworks/UserNotifications.framework/UserNotifications"); err != nil {
+		check(err.Error(), false)
+		return
+	}
+	var (
+		allow     bool
+		requests  []objc.ID
+		category  objc.ID
+		removed   string
+		clicks    []string
+		completed int
+	)
+	// Like the system, the stand-in answers on another thread.
+	answer := func(block objc.ID, args ...any) {
+		block = block.Send(sel("copy"))
+		go func() {
+			block.Invoke(args...)
+			block.Send(objc.Sel("release"))
+		}()
+	}
+	centre, err := objc.NewClass("GessoTestCentre", class("NSObject"), nil, []objc.Method{
+		{Name: "requestAuthorizationWithOptions:completionHandler:", Sig: "v@:Q@?", Fn: func(_ objc.ID, m *objc.Msg) {
+			m.Uint()
+			e := objc.ID(0)
+			if !allow {
+				e = class("NSError").Send(sel("errorWithDomain:code:userInfo:"), nsString("UNErrorDomain"), 1, objc.ID(0)).Send(sel("retain"))
+			}
+			answer(m.ID(), allow, e)
+		}},
+		{Name: "addNotificationRequest:withCompletionHandler:", Sig: "v@:@@?", Fn: func(_ objc.ID, m *objc.Msg) {
+			requests = append(requests, m.ID().Send(sel("retain")))
+			answer(m.ID(), objc.ID(0))
+		}},
+		{Name: "setNotificationCategories:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
+			category = m.ID().Send(sel("anyObject")).Send(sel("retain"))
+		}},
+		{Name: "removeDeliveredNotificationsWithIdentifiers:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
+			removed = goString(m.ID().Send(sel("componentsJoinedByString:"), nsString(" ")))
+		}},
+	})
+	if err != nil {
+		check(err.Error(), false)
+		return
+	}
+	self := func(self objc.ID, m *objc.Msg) { m.ReturnID(self) }
+	text := func(s string) func(objc.ID, *objc.Msg) {
+		return func(_ objc.ID, m *objc.Msg) { m.ReturnID(nsString(s)) }
+	}
+	response, err := objc.NewClass("GessoTestResponse", class("NSObject"), nil, []objc.Method{
+		{Name: "notification", Sig: objc.IDNone, Fn: self},
+		{Name: "request", Sig: objc.IDNone, Fn: self},
+		{Name: "identifier", Sig: objc.IDNone, Fn: text("news")},
+		{Name: "actionIdentifier", Sig: objc.IDNone, Fn: text("gesso.button.1")},
+	})
+	if err != nil {
+		check(err.Error(), false)
+		return
+	}
+	notes.center = centre.Send(sel("alloc")).Send(sel("init"))
+	notes.categories = map[string]objc.ID{}
+	app.opts.NotificationClicked = func(id string, b int) { clicks = append(clicks, fmt.Sprint(id, " ", b)) }
+
+	// Each step runs after the one before has been answered.
+	Notify(Notification{Title: "no"}, func(err error) {
+		check(fmt.Sprint("notifying when turned off: ", err), errors.Is(err, ErrNotificationsOff) && len(requests) == 0)
+		allow = true
+		n := Notification{ID: "news", Title: "T", Subtitle: "S", Body: "B", Sound: true, Buttons: []string{"Yes", "No"}}
+		Notify(n, func(err error) {
+			check(fmt.Sprint("notifying: ", err), err == nil && len(requests) == 1)
+			r := requests[0]
+			c := r.Send(sel("content"))
+			get := func(o objc.ID, name string) string { return goString(o.Send(sel(name))) }
+			check("notification", get(r, "identifier") == "news" && get(c, "title") == "T" && get(c, "subtitle") == "S" &&
+				get(c, "body") == "B" && c.Send(sel("sound")) != 0)
+			actions := category.Send(sel("actions"))
+			check("notification buttons", get(c, "categoryIdentifier") == get(category, "identifier") &&
+				actions.Uint(sel("count")) == 2 && get(actions.Send(sel("objectAtIndex:"), uint(1)), "title") == "No")
+			RemoveNotifications("a", "b")
+			check("removed notifications", removed == "a b")
+
+			handled := objc.NewBlock(func(*objc.Msg) { completed++ })
+			shown := objc.NewBlock(func(m *objc.Msg) { check("shown in front", m.Uint() == unPresentBanner|unPresentList|unPresentSound) })
+			app.delegate.Send(sel("userNotificationCenter:willPresentNotification:withCompletionHandler:"), notes.center, objc.ID(0), shown)
+			app.delegate.Send(sel("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:"),
+				notes.center, response.Send(sel("alloc")).Send(sel("init")), handled)
+			Post(func() {
+				check(fmt.Sprint("notification clicks ", clicks), slices.Equal(clicks, []string{"news 1"}) && completed == 1)
+				notified = true
+			})
+		})
+	})
+}
+
+// notified is whether notifications ran to its end.
+var notified bool

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -74,6 +75,7 @@ type state struct {
 	ctxAt      *geom.Point
 	note       string
 	win        *platform.Window
+	status     *platform.StatusItem
 	picked     string
 	swatch     gfx.Color
 	zoom       float32
@@ -82,6 +84,39 @@ type state struct {
 	board      [2][]string
 	dropped    string
 	noteFile   string
+}
+
+// newStatusItem adds an item to the menu bar whose menu changes the same state
+// as the window.
+func (s *state) newStatusItem() *platform.StatusItem {
+	icon := gfx.NewCanvas(36, 36, 2)
+	icons[3].Draw(icon, geom.Rect{W: 18, H: 18}, gfx.Color{A: 255})
+	set := func(change func()) func() {
+		return func() {
+			change()
+			s.win.Invalidate()
+		}
+	}
+	return platform.NewStatusItem(platform.StatusItemOptions{
+		Icon: icon, Tooltip: "Gallery",
+		Menu: func() []platform.MenuItem {
+			var looks []platform.MenuItem
+			for i, name := range []string{"System", "Light", "Dark"} {
+				looks = append(looks, platform.MenuItem{
+					Title: name, Checked: s.appearance == i,
+					Run: set(func() { s.appearance = i }),
+				})
+			}
+			return []platform.MenuItem{
+				{Title: "Show Gallery", Run: s.win.Focus},
+				{Separator: true},
+				{Title: "Syncing", Checked: s.busy, Run: set(func() { s.busy = !s.busy })},
+				{Title: "Appearance", Items: looks},
+				{Separator: true},
+				{Title: "Quit Gallery", Key: 'q', Mods: input.Command, Run: platform.Quit},
+			}
+		},
+	})
 }
 
 func (s *state) dark() bool {
@@ -293,7 +328,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	if picked == "" {
 		picked = "Results from the system dialogs appear here"
 	}
-	dialogs := section("NATIVE DIALOGS",
+	dialogs := section("NATIVE DIALOGS, MENU BAR AND NOTIFICATIONS",
 		row(
 			widget.Button{Label: "Open…"}.Node(cx, "open", native(func(w *platform.Window) {
 				w.OpenFile(platform.OpenOptions{Extensions: []string{"png", "jpg", "jpeg"}}, func(p []string) {
@@ -326,6 +361,32 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 				})
 			})),
 			ui.Row().W(28).H(28).Radius(t.Radius.M).Bg(s.swatch).Border(1, c.Border),
+		),
+		row(
+			widget.Switch{On: s.status != nil, Label: "Menu bar item"}.Node(cx, "status", func(on bool) {
+				if s.status != nil {
+					s.status.Remove()
+					s.status = nil
+				}
+				if on && s.win != nil {
+					s.status = s.newStatusItem()
+				}
+			}),
+			ui.Spacer(),
+			widget.Button{Label: "Notify"}.Node(cx, "notify", native(func(*platform.Window) {
+				platform.Notify(platform.Notification{
+					ID: "gallery", Title: "Gallery", Body: "Sent with platform.Notify.", Buttons: []string{"Nice"},
+				}, func(err error) {
+					switch {
+					case errors.Is(err, platform.ErrNotBundled):
+						done("Notifications need an application bundle, not go run")
+					case err != nil:
+						done(err.Error())
+					default:
+						done("Notification sent")
+					}
+				})
+			})),
 		),
 		ui.Label(picked, t.Type.Small, c.TextSubtle),
 	)
@@ -502,6 +563,14 @@ func main() {
 		Name: "Gallery",
 		AppearanceChanged: func() {
 			apply()
+			win.Invalidate()
+		},
+		NotificationClicked: func(_ string, button int) {
+			s.picked = "Notification clicked"
+			if button == 0 {
+				s.picked = "Notification says it is nice"
+			}
+			win.Focus()
 			win.Invalidate()
 		},
 		Ready: func() {

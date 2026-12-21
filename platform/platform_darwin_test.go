@@ -119,3 +119,19 @@ func TestValidPath(t *testing.T) {
 		}
 	}
 }
+
+func TestNotificationButton(t *testing.T) {
+	for action, want := range map[string]int{
+		unDefaultAction: -1, "gesso.button.0": 0, "gesso.button.12": 12,
+		"": -2, "gesso.button.": -2, "gesso.button.-1": -2, "7": -2,
+		"com.apple.UNNotificationDismissActionIdentifier": -2,
+	} {
+		got, ok := notificationButton(action)
+		if !ok {
+			got = -2
+		}
+		if got != want {
+			t.Errorf("notificationButton(%q) = %d, want %d", action, got, want)
+		}
+	}
+}

@@ -13,6 +13,10 @@ type Options struct {
 	// Commands are extra menu items, each with an optional keyboard shortcut.
 	Commands []Command
 
+	// MenuBarOnly leaves the app out of the Dock and the app switcher, for one
+	// that lives in the menu bar as a [StatusItem].
+	MenuBarOnly bool
+
 	// Ready is called once the application has finished launching; open the
 	// first window from here.
 	Ready func()
@@ -20,6 +24,12 @@ type Options struct {
 	// AppearanceChanged is called when the system switches between light and
 	// dark mode.
 	AppearanceChanged func()
+
+	// NotificationClicked is called when the user clicks a notification sent
+	// with [Notify], with its ID and the index of the button clicked in
+	// Buttons, or -1 for the notification itself. The system starts the app if
+	// it is not running, so the notification may be from an earlier run.
+	NotificationClicked func(id string, button int)
 }
 
 // Menu names a menu in the menu bar.

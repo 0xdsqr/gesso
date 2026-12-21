@@ -45,7 +45,6 @@ Your own app can support them through `perf.ProbeFlags` (or a `perf.Probe` fille
 - **Repainted.** The share of the 2400×1600 canvas a frame repainted, from `Canvas.Damage`: the bounding box of the regions that changed.
 - **Mpx/s.** Millions of device pixels written per second at 2x scale.
 - **B/op and allocs/op.** Go heap allocated per operation.
-- **†** marks a benchmark whose six runs spread more than 20% around the median.
 
 ## Launch
 

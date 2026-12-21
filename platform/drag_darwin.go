@@ -57,10 +57,7 @@ func (w *Window) DragOut(paths []string, text string, image *gfx.Canvas, frame g
 	}
 	var img objc.ID
 	if image != nil && len(image.Pix) > 0 {
-		cg := cgImageWith(image.Pix, image.Width, image.Height, image.Stride, cgImageAlphaPremultipliedLast)
-		img = class("NSImage").Send(sel("alloc")).Send(sel("initWithCGImage:size:"), objc.ID(cg), objc.Size{W: at.W, H: at.H})
-		cgImageRelease.Call(cg)
-		img.Send(sel("autorelease"))
+		img = nsImage(image, at.W, at.H)
 	}
 
 	list := class("NSMutableArray").Send(sel("array"))

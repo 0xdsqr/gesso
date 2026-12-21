@@ -64,11 +64,20 @@ func Run(opts Options) error {
 
 	pool := class("NSAutoreleasePool").Send(sel("alloc")).Send(sel("init"))
 	app.nsApp = class("NSApplication").Send(sel("sharedApplication"))
-	app.nsApp.Send(sel("setActivationPolicy:"), nsActivationPolicyRegular)
+	policy := nsActivationPolicyRegular
+	if opts.MenuBarOnly {
+		policy = nsActivationPolicyAccessory
+	}
+	app.nsApp.Send(sel("setActivationPolicy:"), policy)
 	app.delegate = class("GessoAppDelegate").Send(sel("alloc")).Send(sel("init"))
 	app.nsApp.Send(sel("setDelegate:"), app.delegate)
 	app.nsApp.Send(sel("setMainMenu:"), buildMenu(opts))
 	startPosting(app.delegate)
+	if opts.NotificationClicked != nil {
+		// The system hands over a click that started the app as soon as it has
+		// launched. Without a bundle there is nothing to hand over.
+		_, _ = notificationCenter()
+	}
 	class("NSDistributedNotificationCenter").Send(sel("defaultCenter")).Send(sel("addObserver:selector:name:object:"),
 		app.delegate, sel("gessoAppearance:"), nsString("AppleInterfaceThemeChangedNotification"), objc.ID(0))
 	pool.Send(sel("drain"))
@@ -443,6 +452,8 @@ func registerClasses() error {
 				app.opts.Commands[i].Run()
 			}
 		}},
+		{Name: "userNotificationCenter:willPresentNotification:withCompletionHandler:", Sig: objc.VoidIDIDBlock, Fn: showNotification},
+		{Name: "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", Sig: objc.VoidIDIDBlock, Fn: notificationClicked},
 	})
 	if err != nil {
 		return fmt.Errorf("platform: register app delegate: %w", err)
@@ -503,66 +514,77 @@ func registerClasses() error {
 	return nil
 }
 
+func newMenu(title string) objc.ID {
+	m := class("NSMenu").Send(sel("alloc")).Send(sel("initWithTitle:"), nsString(title))
+	return m.Send(sel("autorelease"))
+}
+
+// newMenuItem returns an item that sends action, if it names one, and has the
+// shortcut key with the Command key, if it is not empty.
+func newMenuItem(label, action, key string) objc.ID {
+	var act objc.SEL
+	if action != "" {
+		act = sel(action)
+	}
+	it := class("NSMenuItem").Send(sel("alloc")).Send(
+		sel("initWithTitle:action:keyEquivalent:"), nsString(label), act, nsString(key))
+	return it.Send(sel("autorelease"))
+}
+
+// newCommandItem returns an item with any shortcut, whose target and tag say
+// what to run.
+func newCommandItem(label, action string, key input.Key, mods input.Modifiers, target objc.ID, tag int) objc.ID {
+	k := ""
+	if key != 0 && key < 0x110000 {
+		k = string(rune(key))
+	}
+	it := newMenuItem(label, action, k)
+	it.Send(sel("setTarget:"), target)
+	it.Send(sel("setTag:"), tag)
+	if k != "" {
+		it.Send(sel("setKeyEquivalentModifierMask:"), nsModifierMask(mods))
+	}
+	return it
+}
+
+func menuSeparator() objc.ID { return class("NSMenuItem").Send(sel("separatorItem")) }
+
 func buildMenu(opts Options) objc.ID {
-	menu := func(title string) objc.ID {
-		m := class("NSMenu").Send(sel("alloc")).Send(sel("initWithTitle:"), nsString(title))
-		return m.Send(sel("autorelease"))
-	}
-	item := func(label, action, key string) objc.ID {
-		var act objc.SEL
-		if action != "" {
-			act = sel(action)
-		}
-		it := class("NSMenuItem").Send(sel("alloc")).Send(
-			sel("initWithTitle:action:keyEquivalent:"), nsString(label), act, nsString(key))
-		return it.Send(sel("autorelease"))
-	}
-	separator := func() objc.ID { return class("NSMenuItem").Send(sel("separatorItem")) }
 	commands := func(m objc.ID, which Menu) int {
 		n := 0
 		for i, c := range opts.Commands {
 			if c.Menu != which {
 				continue
 			}
-			key := ""
-			if c.Key != 0 && c.Key < 0x110000 {
-				key = string(rune(c.Key))
-			}
-			it := item(c.Title, "gessoCommand:", key)
-			it.Send(sel("setTarget:"), app.delegate)
-			it.Send(sel("setTag:"), i)
-			if key != "" {
-				it.Send(sel("setKeyEquivalentModifierMask:"), nsModifierMask(c.Mods))
-			}
-			m.Send(sel("addItem:"), it)
+			m.Send(sel("addItem:"), newCommandItem(c.Title, "gessoCommand:", c.Key, c.Mods, app.delegate, i))
 			n++
 		}
 		return n
 	}
 	submenu := func(bar objc.ID, m objc.ID) {
-		holder := item("", "", "")
+		holder := newMenuItem("", "", "")
 		holder.Send(sel("setSubmenu:"), m)
 		bar.Send(sel("addItem:"), holder)
 	}
 
-	bar := menu("")
-	appMenu := menu(opts.Name)
+	bar := newMenu("")
+	appMenu := newMenu(opts.Name)
 	if commands(appMenu, MenuApp) > 0 {
-		appMenu.Send(sel("addItem:"), separator())
+		appMenu.Send(sel("addItem:"), menuSeparator())
 	}
-	appMenu.Send(sel("addItem:"), item("Hide "+opts.Name, "hide:", "h"))
-	appMenu.Send(sel("addItem:"), separator())
-	appMenu.Send(sel("addItem:"), item("Quit "+opts.Name, "terminate:", "q"))
+	appMenu.Send(sel("addItem:"), newMenuItem("Hide "+opts.Name, "hide:", "h"))
+	appMenu.Send(sel("addItem:"), menuSeparator())
+	appMenu.Send(sel("addItem:"), newMenuItem("Quit "+opts.Name, "terminate:", "q"))
 	submenu(bar, appMenu)
 
-	viewMenu := menu("View")
+	viewMenu := newMenu("View")
 	if commands(viewMenu, MenuView) > 0 {
 		submenu(bar, viewMenu)
 	}
 
-	winMenu := menu("Window")
-	winMenu.Send(sel("addItem:"), item("Minimize", "performMiniaturize:", "m"))
-	winMenu.Send(sel("addItem:"), item("Close", "performClose:", "w"))
+	winMenu := newMenu("Window")
+	winMenu.Send(sel("addItem:"), newMenuItem("Minimize", "performMiniaturize:", "m"))
+	winMenu.Send(sel("addItem:"), newMenuItem("Close", "performClose:", "w"))
 	submenu(bar, winMenu)
 	app.nsApp.Send(sel("setWindowsMenu:"), winMenu)
 	return bar

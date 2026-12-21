@@ -8,7 +8,7 @@
   Desktop apps in plain Go, drawn pixel by pixel on the CPU.
 </p>
 
-Gesso opens a real macOS window and draws everything inside it itself: text, buttons, menus, shadows, emoji. It has **zero dependencies**: no web view, no cgo, no C compiler, and no module beyond Go's standard library. `go build` gives you a single binary of about 3.5 MB that opens in about a tenth of a second. Linux and Windows are next.
+Gesso opens a real macOS window and draws everything inside it itself: text, buttons, menus, shadows, emoji. It has **zero dependencies**: no web view, no cgo, no C compiler, and no module beyond Go's standard library. `go build` gives you a single binary of about 3.5 MB that opens in about a fifth of a second. Linux and Windows are next.
 
 Because all the drawing is ordinary Go, an app doesn't even need a window to run. You, or your coding agent, can save any screen as a PNG, script clicks and typing against it, and check the result.
 
@@ -81,12 +81,13 @@ Gesso needs Go 1.26 or later and runs on macOS today; Linux and Windows are next
 - **Menus and overlays.** Popovers, context menus, tooltips and modal dialogs.
 - **Keyboard first.** Focus rings, Tab navigation, shortcuts, input methods, and text editing with selection and undo.
 - **Virtualized lists.** Only the rows on screen are built, so long lists cost the same as short ones.
+- **At home on the Mac.** Native file dialogs and alerts, menu bar items, notifications, the keychain, and a light or dark theme that follows the system.
 - **Drag and drop.** Within the window, in from other apps, and out to them.
 
 See [docs/features.md](docs/features.md) for the full list, including what's planned.
 
 ## Performance
 
-Gesso started as an experiment to see whether a pure Go UI could hold its own against established toolkits like [Fyne](https://fyne.io). So far, apps reach their first frame in about 120 ms, a 100,000-row list scrolls in under a millisecond a frame, and a window of 120 widgets draws in under 3 ms.
+Gesso started as an experiment to see whether a pure Go UI could hold its own against established toolkits like [Fyne](https://fyne.io). So far, apps reach their first frame in about 200 ms, most of it spent inside macOS, a 100,000-row list scrolls in under a millisecond a frame, and a window of 120 widgets draws in under 3 ms.
 
 See [docs/performance.md](docs/performance.md) for every benchmark, what it costs the CPU, and how to run them.

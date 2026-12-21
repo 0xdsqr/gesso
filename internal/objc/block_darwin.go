@@ -58,6 +58,16 @@ func newBlock(types string, fn func(*Msg)) *Block {
 // Free lets the block be collected. C must not call it again.
 func (b *Block) Free() { live.Delete(b) }
 
+// Invoke calls the block id, one that C or Objective-C passed to Go.
+func (id ID) Invoke(args ...any) {
+	invoke := (*(**Block)(unsafe.Pointer(&id))).invoke
+	c := newCall(invoke)
+	c.int(uintptr(id), 8)
+	c.args(args)
+	c.do()
+	c.free()
+}
+
 // Msg is a call from C to a [Block]: its arguments, read in order with the
 // methods named after their types, and its result.
 type Msg struct {
@@ -97,6 +107,9 @@ func (m *Msg) Int() int { return int(m.int()) }
 
 // Uint returns the next argument, an NSUInteger.
 func (m *Msg) Uint() uint { return uint(m.int()) }
+
+// Bool returns the next argument, a BOOL, of which C sets only the low byte.
+func (m *Msg) Bool() bool { return uint8(m.int()) != 0 }
 
 // ReturnID sets the result.
 func (m *Msg) ReturnID(v ID) { m.r[0] = uintptr(v) }
