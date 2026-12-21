@@ -53,37 +53,35 @@ Stripped binaries (`-s -w`, as `nix build` makes them). 20 launches per app, med
 
 | App | Binary | Wall to first frame | CPU to first frame | CPU, whole run | Peak RSS | Go heap at first frame |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `hello` | 4.1 MB | 221 ms (357) † | 151 ms (165) | 155 ms (169) | 108 MB | 5.8 MB |
-| `rows` (1,000 rows) | 4.1 MB | 252 ms (293) † | 156 ms (174) | 164 ms (186) | 118 MB | 8.4 MB |
-| `gallery` | 4.5 MB | 242 ms (250) † | 172 ms (183) | 176 ms (186) | 144 MB (168) | 15.2 MB |
+| `hello` | 3.3 MB | 198 ms (204) | 138 ms (140) | 140 ms (143) | 99 MB | 5.4 MB |
+| `rows` (1,000 rows) | 3.3 MB | 201 ms (210) | 141 ms (143) | 145 ms (149) | 108 MB | 11.0 MB |
+| `gallery` | 3.7 MB | 210 ms (215) | 149 ms (150) | 152 ms (154) | 118 MB (130) | 14.8 MB |
 
-All three wall times are inflated by load. On a quiet machine the same apps reached their first frame in about 117 ms (`hello`, `rows`) and 130 ms (`gallery`).
-
-The `hello` launch breaks down like this (median ms from process start, loaded machine):
+The `hello` launch breaks down like this (median ms from process start):
 
 | Mark | ms | What happened |
 | --- | ---: | --- |
-| `main` | 5.3 | Go runtime started and `main` ran |
-| `font` | 5.5 | System UI font loaded |
-| `platform:frameworks` | 9.2 | AppKit and Core Graphics loaded |
-| `platform:launched` | 111 | `NSApplication` finished launching. Most of the wall time is spent here, inside AppKit. |
-| `platform:window` | 167 | Window created |
-| `first-draw` | 173 | gesso finished drawing the first frame (about 6 ms after the window existed) |
-| `first-frame` | 221 | Core Animation put the frame on screen |
+| `main` | 5.1 | Go runtime started and `main` ran |
+| `font` | 5.2 | System UI font loaded |
+| `platform:frameworks` | 9.0 | AppKit and Core Graphics loaded |
+| `platform:launched` | 85 | `NSApplication` finished launching. Most of the wall time is spent here, inside AppKit. |
+| `platform:window` | 138 | Window created |
+| `first-draw` | 144 | gesso finished drawing the first frame (about 6 ms after the window existed) |
+| `first-frame` | 198 | Core Animation put the frame on screen |
 
 Peak RSS is mostly AppKit, Core Animation and shared system framework pages (`ru_maxrss` counts those). The Go heap column is the memory gesso and the app hold.
 
 ## Idle
 
-The window is left untouched for 10 s after a 1 s settle, and CPU is measured with `getrusage` inside the app, so AppKit's own work is included. Each row is the median of 3 runs.
+The window is left untouched for 10 s after a 1 s settle, and CPU is measured with `getrusage` inside the app, so AppKit's own work is included. Each row is the median of 5 runs.
 
 | App | CPU over 10 s | Share of one core | Draws | Peak RSS | Go heap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `hello` | 1.1 ms | 0.01% | 0 | 172 MB | 22.5 MB |
-| `rows` | 0.9 ms | 0.01% | 0 | 150 MB | 16.2 MB |
-| `gallery` | 9,913 ms | 99% | 886 | 233 MB | 36.1 MB |
+| `hello` | 3.1 ms | 0.03% | 0 | 117 MB | 14.4 MB |
+| `rows` | 3.8 ms | 0.04% | 0 | 124 MB | 16.2 MB |
+| `gallery` | 1,430 ms | 14% | 1,200 | 165 MB | 33.5 MB |
 
-`hello` and `rows` do essentially nothing while idle. The `gallery` is not idle: its *Syncing* switch starts on, so an indeterminate progress bar animates on every display refresh, and that is what its row measures. The table was taken when every frame was handed to Core Animation as an image, at about 11.2 ms of CPU each, nearly all of it spent copying and colour-converting the whole window. See [Presenting](#presenting) for what replaced that.
+`hello` and `rows` do essentially nothing while idle. The `gallery` is not idle: its *Syncing* switch starts on, so an indeterminate progress bar animates on every display refresh, and that is what its row measures. That is 1.2 ms of CPU a frame for everything: drawing, presenting and AppKit. Before frames went through shared memory, Core Animation copied and colour-converted the whole window each time, and the same animation used 99% of a core and still managed only 94 of the 120 frames a second. See [Presenting](#presenting).
 
 ## Presenting
 
@@ -188,7 +186,7 @@ Opaque fills run near memory bandwidth. Anything that blends is 10–40 times sl
 | Per node, CPU when nothing changed | 32 ns | | `ui` Nodes10000Unchanged |
 | Per node, CPU when repainted (small filled box) | 663 ns | | `ui` Nodes10000Repaint |
 | Retained heap of a root over a 100,000-row list | 138,968 | | `ui` UnchangedFrame100000 (the row data itself not included) |
-| Go heap at first frame | 5.8 / 8.4 / 15.2 MB | | `hello` / `rows` / `gallery`, from `launchbench` |
+| Go heap at first frame | 5.4 / 11.0 / 14.8 MB | | `hello` / `rows` / `gallery`, from `launchbench` |
 
 Comparing `BuildList1000` with `FrameList1000` shows what the node arena saves: the same 1,000-row tree costs 1.76 MB and 10,918 allocations when its nodes come from the heap, and 17.4 KB inside a frame. The allocations left in a frame belong to the view (`"row:"+strconv.Itoa(i)` keys, `OnClick` closures), not to gesso.
 
@@ -241,14 +239,14 @@ Comparing `BuildList1000` with `FrameList1000` shows what the node arena saves: 
 | OS | macOS 27.2.1 |
 | Go | 1.27.3, `CGO_ENABLED=0` |
 | Canvas | 2400×1600 at 2x unless noted |
-| Load | Quiet (load average 1–3) for the benchmarks. **Busy** (10–22) for the launch and idle tables. |
+| Load | Quiet (load average 1–3) for the benchmarks. Lightly used (2–5), on battery, for the launch and idle tables. |
 | Commands | `go test -run='^$' -bench=. -benchmem -count=6 ./...` (what `nix run .#bench` runs), `launchbench` and `launchbench -idle 10s` on `-s -w` builds |
 
-The launch wall times should be measured again on a quiet machine. CPU time (launch CPU, idle CPU, ns/op) is less affected by load than wall time, but it still rises when cores and caches are shared. Under load, run old and new code alternately and compare the pairs.
+CPU time (launch CPU, idle CPU, ns/op) is less affected by load than wall time, but it still rises when cores and caches are shared. Under load, run old and new code alternately and compare the pairs.
 
 ## What the numbers mean
 
 - **Per-frame CPU is gesso's own work.** A partial-repaint frame of a hover, a keystroke or an animation costs 15–200 µs, which is 0.2–2.5% of a 120 Hz frame. Full repaints of a busy Retina window cost 1–3 ms (15–35%), and only modal overlays with large blended areas get close to the budget.
 - **Getting a frame to the screen is cheap too.** Handing over a partial frame takes about a microsecond, and a whole Retina window half a millisecond.
-- **Idle means zero.** An untouched window draws nothing and uses about 1 ms of CPU in 10 s. Anything that animates (an indeterminate progress bar, a spinner) costs a partial frame per refresh for as long as it is on screen.
+- **Idle means zero.** An untouched window draws nothing and uses about 3 ms of CPU in 10 s. Anything that animates (an indeterminate progress bar, a spinner) costs a partial frame per refresh for as long as it is on screen.
 - **Blending is the expensive pixel.** Opaque fills reach about 9–11 Gpx/s. Translucent fills, shadows and image blits reach 0.1–1 Gpx/s, so the area they cover sets the cost of full repaints.
