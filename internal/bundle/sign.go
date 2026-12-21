@@ -19,6 +19,7 @@ import (
 const (
 	loadSegment64    = 0x19
 	loadSignature    = 0x1D
+	loadMinVersion   = 0x24 // from before loadBuildVersion
 	loadBuildVersion = 0x32
 
 	magicSuperBlob     = 0xFADE0CC0
@@ -86,6 +87,10 @@ func parse(b []byte) (program, error) {
 		case loadBuildVersion:
 			if len(raw) >= 20 {
 				p.minOS, p.sdk = le.Uint32(raw[12:]), le.Uint32(raw[16:])
+			}
+		case loadMinVersion:
+			if len(raw) >= 16 {
+				p.minOS, p.sdk = le.Uint32(raw[8:]), le.Uint32(raw[12:])
 			}
 		case loadSignature:
 			if len(raw) >= 16 {
@@ -191,6 +196,26 @@ func sign(b []byte, id string, infoPlist, resources []byte) ([]byte, error) {
 	s = append(s, requirements...)
 	u32(magicCertificate, 8)
 	return append(s, make([]byte, end+room-len(s))...), nil
+}
+
+// split returns the programs in a universal file, or the file itself if it
+// holds only one.
+func split(b []byte) ([][]byte, error) {
+	if len(b) < 4 || be.Uint32(b) != macho.MagicFat {
+		return [][]byte{b}, nil
+	}
+	f, err := macho.NewFatFile(bytes.NewReader(b))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errNotProgram, err)
+	}
+	var out [][]byte
+	for _, a := range f.Arches {
+		if uint64(a.Offset)+uint64(a.Size) > uint64(len(b)) {
+			return nil, errNotProgram
+		}
+		out = append(out, b[a.Offset:a.Offset+a.Size])
+	}
+	return out, nil
 }
 
 // universal joins programs for different architectures into one file, each

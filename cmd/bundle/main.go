@@ -12,7 +12,8 @@
 // command line tools:
 //
 //	xcrun notarytool store-credentials my-profile
-//	go run github.com/0xdsqr/gesso/cmd/bundle ... -sign "Developer ID Application: You (TEAMID)" -notarize my-profile
+//	go run github.com/0xdsqr/gesso/cmd/bundle -name Chat -id com.example.chat -icon icon.png \
+//		-sign "Developer ID Application: You (TEAMID)" -notarize my-profile ./cmd/chat
 package main
 
 import (
@@ -50,7 +51,7 @@ func run(args []string) error {
 		bin      = f.String("bin", "", "package these already built `programs`, separated by commas, instead of building one")
 		arch     = f.String("arch", "arm64", "the `architectures` to build for: arm64, amd64 or both, separated by a comma")
 		tags     = f.String("tags", "", "build `tags`, as go build takes them")
-		menuBar  = f.Bool("menubar", false, "keep the app out of the Dock, for one with platform.Options.MenuBarOnly")
+		menuBar  = f.Bool("menubar", false, "keep the app out of the Dock, for one that lives in the menu bar")
 		identity = f.String("sign", "", "sign with this `certificate` from the keychain, not ad hoc")
 		notarize = f.String("notarize", "", "send the app to Apple for notarizing with this notarytool `profile`, and wait; needs -sign")
 	)
@@ -60,6 +61,9 @@ func run(args []string) error {
 	}
 	if err := f.Parse(args); err != nil {
 		return err
+	}
+	if f.NArg() > 1 && strings.HasPrefix(f.Arg(1), "-") {
+		return fmt.Errorf("flags go before the package: move %s", f.Arg(1))
 	}
 	if *name == "" || *id == "" || (*bin == "") != (f.NArg() == 1) || f.NArg() > 1 {
 		f.Usage()

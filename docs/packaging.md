@@ -11,7 +11,7 @@ It builds the package, draws the icon at every size macOS wants, writes the prop
 
 | Flag | What it does |
 | --- | --- |
-| `-name`, `-id` | The app's name, and the identifier macOS knows it by. Keep the identifier the same from one version to the next: permissions and saved settings are tied to it. |
+| `-name`, `-id` | The app's name, and the identifier macOS knows it by. Keep the identifier the same from one version to the next: saved settings are tied to it. |
 | `-version` | Up to three numbers, `1.0` by default. |
 | `-icon` | A square PNG, JPEG or SVG. Draw it at 1024 by 1024 pixels. |
 | `-arch` | `arm64` (the default), `amd64`, or `arm64,amd64` for one app that runs on both. |
@@ -22,6 +22,8 @@ It builds the package, draws the icon at every size macOS wants, writes the prop
 ## For your own Mac
 
 The app is signed *ad hoc*, meaning with no certificate. It opens on the Mac that made it, and can send notifications and use the keychain. Put it in `/Applications` or `~/Applications`: macOS refuses notifications from apps in temporary folders.
+
+Without a certificate, macOS sees each build as a different program, so it asks again for permissions such as screen recording or accessibility after you rebuild. Signing with a certificate avoids that.
 
 It is signed with the hardened runtime, the same restrictions a notarized app has, so anything they would break shows up straight away.
 

@@ -78,7 +78,7 @@ Gesso needs Go 1.26 or later and runs on macOS today; Linux and Windows are next
 go run github.com/0xdsqr/gesso/cmd/bundle -name Chat -id com.example.chat -icon icon.svg ./cmd/chat
 ```
 
-That makes `Chat.app`, with its icon and a signature, in plain Go: no Xcode, and it works from Linux or inside a Nix build too. See [docs/packaging.md](docs/packaging.md) for universal apps, Nix, and signing and notarizing for other people's Macs.
+That makes `Chat.app`, with its icon and a signature, in plain Go: it needs no Xcode, and it works from Linux or inside a Nix build too. See [docs/packaging.md](docs/packaging.md) for universal apps, Nix, and signing and notarizing for other people's Macs.
 
 ## Features
 

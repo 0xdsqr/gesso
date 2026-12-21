@@ -251,6 +251,47 @@ func TestWrite(t *testing.T) {
 	}
 }
 
+// An app copied from the Nix store cannot be written to.
+func TestWriteReplacesReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	app, err := Write(dir, options())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"Contents/Resources", "Contents/MacOS", "Contents"} {
+		if err := os.Chmod(filepath.Join(app, d), 0o555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := options()
+	o.Version = "2.0"
+	if _, err := Write(dir, o); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.ReadFile(filepath.Join(app, "Contents/Info.plist"))
+	if err != nil || !strings.Contains(string(info), "<string>2.0</string>") {
+		t.Errorf("not replaced: %v", err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("left %v", left)
+	}
+}
+
+func TestUniversal(t *testing.T) {
+	two := options().Binaries
+	fat, err := universal(two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := split(fat)
+	if err != nil || len(got) != 2 || !bytes.Equal(got[0], two[0]) || !bytes.Equal(got[1], two[1]) {
+		t.Errorf("split gave %d programs: %v", len(got), err)
+	}
+	if _, err := split(fat[:len(fat)-1]); err == nil {
+		t.Error("split a file that is cut short")
+	}
+}
+
 func TestWriteRefuses(t *testing.T) {
 	dir := t.TempDir()
 	for name, change := range map[string]func(*Options){
@@ -270,6 +311,19 @@ func TestWriteRefuses(t *testing.T) {
 		if app, err := Write(dir, o); err == nil {
 			t.Errorf("%s: wrote %s", name, app)
 		}
+	}
+	// Nor may another app be replaced.
+	o := options()
+	other := filepath.Join(dir, "Tom & Jerry.app")
+	if _, err := Write(dir, o); err != nil {
+		t.Fatal(err)
+	}
+	o.ID = "com.example.jerry"
+	if _, err := Write(dir, o); err == nil {
+		t.Error("replaced a different app")
+	}
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
 	}
 	// A folder that is not an app is somebody's work.
 	mine := filepath.Join(dir, "Tom & Jerry.app")

@@ -22,8 +22,8 @@ type Options struct {
 	ID string
 	// Version is up to three numbers separated by dots, "1.0" if empty.
 	Version string
-	// Binaries are the program built for each architecture. Several are
-	// joined into one universal program.
+	// Binaries are the program built for each architecture, or already
+	// universal. Several are joined into one universal program.
 	Binaries [][]byte
 	// Icon is the app's icon, or nil for none.
 	Icon *gfx.Image
@@ -33,6 +33,7 @@ type Options struct {
 
 var (
 	validID      = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+	plistID      = regexp.MustCompile(`<key>CFBundleIdentifier</key>\s*<string>([^<]*)</string>`)
 	validVersion = regexp.MustCompile(`^\d+(\.\d+){0,2}$`)
 )
 
@@ -62,10 +63,19 @@ func Write(dir string, o Options) (string, error) {
 	}
 	app := filepath.Join(dir, o.Name+".app")
 	if _, err := os.Stat(app); err == nil {
-		// Only something that looks like an app is safe to replace.
-		if _, err := os.Stat(filepath.Join(app, "Contents", "Info.plist")); err != nil {
-			return "", fmt.Errorf("bundle: %s exists and is not an app", app)
+		// Only an earlier version of the same app is safe to replace.
+		old, _ := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
+		if id := plistID.FindSubmatch(old); id == nil || string(id[1]) != o.ID {
+			return "", fmt.Errorf("bundle: %s exists and is not an earlier version of %s", app, o.ID)
 		}
+	}
+	var programs [][]byte
+	for _, b := range o.Binaries {
+		p, err := split(b)
+		if err != nil {
+			return "", err
+		}
+		programs = append(programs, p...)
 	}
 	info := []entry{
 		{"CFBundleDevelopmentRegion", "en"},
@@ -92,7 +102,7 @@ func Write(dir string, o Options) (string, error) {
 	if o.MenuBarOnly {
 		info = append(info, entry{"LSUIElement", true})
 	}
-	min, err := minimumSystem(o.Binaries)
+	min, err := minimumSystem(programs)
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +111,7 @@ func Write(dir string, o Options) (string, error) {
 	resources := codeResources(files)
 
 	var signed [][]byte
-	for _, b := range o.Binaries {
+	for _, b := range programs {
 		s, err := sign(b, o.ID, infoPlist, resources)
 		if err != nil {
 			return "", err
@@ -124,7 +134,7 @@ func Write(dir string, o Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(tmp)
+	defer remove(tmp)
 	root := filepath.Join(tmp, "app")
 	for name, data := range files {
 		path := filepath.Join(root, "Contents", filepath.FromSlash(name))
@@ -139,10 +149,33 @@ func Write(dir string, o Options) (string, error) {
 			return "", err
 		}
 	}
-	if err := os.RemoveAll(app); err != nil {
+	old := filepath.Join(tmp, "old")
+	replacing := false
+	switch err := os.Rename(app, old); {
+	case err == nil:
+		replacing = true
+	case !errors.Is(err, os.ErrNotExist):
 		return "", err
 	}
-	return app, os.Rename(root, app)
+	if err := os.Rename(root, app); err != nil {
+		if replacing {
+			err = errors.Join(err, os.Rename(old, app))
+		}
+		return "", err
+	}
+	return app, nil
+}
+
+// remove deletes a folder even if parts of it are read-only, as in an app
+// copied from the Nix store. What cannot be deleted is left.
+func remove(dir string) {
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, _ error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(path, 0o755)
+		}
+		return nil
+	})
+	_ = os.RemoveAll(dir)
 }
 
 // minimumSystem returns the oldest macOS all the programs run on.
