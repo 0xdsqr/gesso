@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/0xdsqr/gesso/internal/objc"
 )
@@ -23,7 +24,7 @@ const (
 
 var notes struct {
 	center     objc.ID
-	categories map[string]objc.ID // sets of buttons, by name
+	categories map[string]objc.ID // sets of buttons, by name, or nil until asked for
 }
 
 // notificationCenter returns the system's notification centre with gesso as
@@ -41,7 +42,6 @@ func notificationCenter() (objc.ID, error) {
 	}
 	notes.center = class("UNUserNotificationCenter").Send(sel("currentNotificationCenter"))
 	notes.center.Send(sel("setDelegate:"), app.delegate)
-	notes.categories = map[string]objc.ID{}
 	return notes.center, nil
 }
 
@@ -72,7 +72,7 @@ func Notify(n Notification, done func(error)) {
 	allowed = objc.NewBlock(func(m *objc.Msg) {
 		ok, e := m.Bool(), retain(m.ID())
 		Post(func() {
-			allowed.Free()
+			freeLater(allowed)
 			err := nsError(e)
 			switch {
 			case !ok && err != nil:
@@ -80,12 +80,43 @@ func Notify(n Notification, done func(error)) {
 			case !ok:
 				finish(ErrNotificationsOff)
 			default:
-				sendNotification(center, n, finish)
+				withCategories(center, func() { sendNotification(center, n, finish) })
 			}
 		})
 	})
 	center.Send(sel("requestAuthorizationWithOptions:completionHandler:"),
 		uint(unAuthorizationAlert|unAuthorizationSound), allowed)
+}
+
+// freeLater frees a block the system called on one of its own threads, which
+// still lets go of the block after the call returns.
+func freeLater(b *objc.Block) { time.AfterFunc(time.Minute, b.Free) }
+
+// withCategories calls fn once it knows the sets of buttons that notifications
+// from earlier runs may still be using.
+func withCategories(center objc.ID, fn func()) {
+	if notes.categories != nil {
+		fn()
+		return
+	}
+	var got *objc.Block
+	got = objc.NewBlock(func(m *objc.Msg) {
+		set := retain(m.ID())
+		Post(func() {
+			freeLater(got)
+			if notes.categories == nil {
+				notes.categories = map[string]objc.ID{}
+				all := set.Send(sel("allObjects"))
+				for i := range all.Uint(sel("count")) {
+					c := all.Send(sel("objectAtIndex:"), i)
+					notes.categories[goString(c.Send(sel("identifier")))] = c.Send(sel("retain"))
+				}
+			}
+			set.Send(sel("release"))
+			fn()
+		})
+	})
+	center.Send(sel("getNotificationCategoriesWithCompletionHandler:"), got)
 }
 
 func sendNotification(center objc.ID, n Notification, finish func(error)) {
@@ -107,7 +138,7 @@ func sendNotification(center objc.ID, n Notification, finish func(error)) {
 	added = objc.NewBlock(func(m *objc.Msg) {
 		e := retain(m.ID())
 		Post(func() {
-			added.Free()
+			freeLater(added)
 			finish(nsError(e))
 		})
 	})

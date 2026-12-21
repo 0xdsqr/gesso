@@ -1,11 +1,17 @@
 package platform
 
-import "github.com/0xdsqr/gesso/gfx"
+import (
+	"strings"
+
+	"github.com/0xdsqr/gesso/gfx"
+)
 
 // Bundled reports whether the program is running from an application bundle,
 // which gives it a Dock icon, a bundle identifier and a keychain identity.
 func Bundled() bool {
-	return class("NSBundle").Send(sel("mainBundle")).Send(sel("bundleIdentifier")) != 0
+	b := class("NSBundle").Send(sel("mainBundle"))
+	// A bare program with an Info.plist beside it has an identifier too.
+	return b.Send(sel("bundleIdentifier")) != 0 && strings.HasSuffix(goString(b.Send(sel("bundlePath"))), ".app")
 }
 
 // SetAppIcon sets the Dock icon to the canvas's image, for programs run

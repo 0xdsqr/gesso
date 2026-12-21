@@ -65,7 +65,7 @@ func Run(opts Options) error {
 	pool := class("NSAutoreleasePool").Send(sel("alloc")).Send(sel("init"))
 	app.nsApp = class("NSApplication").Send(sel("sharedApplication"))
 	policy := nsActivationPolicyRegular
-	if opts.MenuBarOnly {
+	if opts.MenuBarOnly || menuBarBundle() {
 		policy = nsActivationPolicyAccessory
 	}
 	app.nsApp.Send(sel("setActivationPolicy:"), policy)
@@ -85,6 +85,13 @@ func Run(opts Options) error {
 	app.nsApp.Send(sel("run"))
 	app.running = false
 	return nil
+}
+
+// menuBarBundle reports whether the program's bundle says to keep it out of
+// the Dock.
+func menuBarBundle() bool {
+	v := class("NSBundle").Send(sel("mainBundle")).Send(sel("objectForInfoDictionaryKey:"), nsString("LSUIElement"))
+	return v != 0 && v.Bool(sel("boolValue"))
 }
 
 // Quit stops the application, making [Run] return.

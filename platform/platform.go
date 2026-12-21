@@ -14,7 +14,8 @@ type Options struct {
 	Commands []Command
 
 	// MenuBarOnly leaves the app out of the Dock and the app switcher, for one
-	// that lives in the menu bar as a [StatusItem].
+	// that lives in the menu bar as a [StatusItem]. An app packaged with
+	// LSUIElement in its property list stays out of them either way.
 	MenuBarOnly bool
 
 	// Ready is called once the application has finished launching; open the

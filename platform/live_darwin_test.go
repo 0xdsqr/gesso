@@ -227,6 +227,7 @@ func notifications(check func(what string, ok bool)) {
 		allow     bool
 		requests  []objc.ID
 		category  objc.ID
+		kept      bool // buttons from an earlier run
 		removed   string
 		clicks    []string
 		completed int
@@ -253,7 +254,19 @@ func notifications(check func(what string, ok bool)) {
 			answer(m.ID(), objc.ID(0))
 		}},
 		{Name: "setNotificationCategories:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
-			category = m.ID().Send(sel("anyObject")).Send(sel("retain"))
+			all := m.ID().Send(sel("allObjects"))
+			for i := range all.Uint(sel("count")) {
+				if c := all.Send(sel("objectAtIndex:"), i); goString(c.Send(sel("identifier"))) == "old" {
+					kept = true
+				} else {
+					category = c.Send(sel("retain"))
+				}
+			}
+		}},
+		{Name: "getNotificationCategoriesWithCompletionHandler:", Sig: "v@:@?", Fn: func(_ objc.ID, m *objc.Msg) {
+			none := class("NSArray").Send(sel("array"))
+			old := class("UNNotificationCategory").Send(sel("categoryWithIdentifier:actions:intentIdentifiers:options:"), nsString("old"), none, none, uint(0))
+			answer(m.ID(), class("NSSet").Send(sel("setWithObject:"), old).Send(sel("retain")))
 		}},
 		{Name: "removeDeliveredNotificationsWithIdentifiers:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
 			removed = goString(m.ID().Send(sel("componentsJoinedByString:"), nsString(" ")))
@@ -278,7 +291,6 @@ func notifications(check func(what string, ok bool)) {
 		return
 	}
 	notes.center = centre.Send(sel("alloc")).Send(sel("init"))
-	notes.categories = map[string]objc.ID{}
 	app.opts.NotificationClicked = func(id string, b int) { clicks = append(clicks, fmt.Sprint(id, " ", b)) }
 
 	// Each step runs after the one before has been answered.
@@ -294,7 +306,7 @@ func notifications(check func(what string, ok bool)) {
 			check("notification", get(r, "identifier") == "news" && get(c, "title") == "T" && get(c, "subtitle") == "S" &&
 				get(c, "body") == "B" && c.Send(sel("sound")) != 0)
 			actions := category.Send(sel("actions"))
-			check("notification buttons", get(c, "categoryIdentifier") == get(category, "identifier") &&
+			check("notification buttons", kept && get(c, "categoryIdentifier") == get(category, "identifier") &&
 				actions.Uint(sel("count")) == 2 && get(actions.Send(sel("objectAtIndex:"), uint(1)), "title") == "No")
 			RemoveNotifications("a", "b")
 			check("removed notifications", removed == "a b")
