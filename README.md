@@ -96,6 +96,6 @@ See [docs/features.md](docs/features.md) for the full list, including what's pla
 
 ## Performance
 
-Gesso started as an experiment to see whether a pure Go UI could hold its own against established toolkits like [Fyne](https://fyne.io). So far, apps reach their first frame in about 200 ms, most of it spent inside macOS, a 100,000-row list scrolls in under a millisecond a frame, and a window of 120 widgets draws in under 3 ms.
+Gesso started as an experiment to see whether a pure Go UI could hold its own against established toolkits like [Fyne](https://fyne.io). So far, apps reach their first frame in about 200 ms, most of it spent inside macOS, a 100,000-row list scrolls in half a millisecond a frame, and a window of 120 widgets draws in under 2 ms.
 
 See [docs/performance.md](docs/performance.md) for every benchmark, what it costs the CPU, and how to run them.
