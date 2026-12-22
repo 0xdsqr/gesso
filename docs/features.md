@@ -27,7 +27,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Input methods.** Japanese, Chinese and other composed input, accent keys and the emoji picker through macOS input methods, with composing text underlined in place and the candidate window at the caret.
 - [x] **Font fallback.** Characters missing from the UI font come from system fonts for Chinese, Japanese, Korean, Arabic, Hebrew, Thai, Indic scripts and symbols, loaded only when first needed.
 - [x] **Colour emoji.** Apple Color Emoji bitmaps at the nearest size, with skin tones, flags, keycaps, joined sequences and emoji presentation selectors.
-- [ ] **Text shaping.** Ligatures, combining marks, right-to-left scripts, and emoji families.
+- [x] **Text shaping.** Arabic, Hebrew, Thai and the main Indic scripts shaped as their fonts say, with ligatures, combining marks and mixed left-to-right and right-to-left text, in fields as well as labels, and emoji families and couples. Shaped words match CoreText's. Text that runs from right to left is not aligned to the right by itself, and Khmer, Myanmar, Malayalam and Sinhala get no reordering of their own yet.
 - [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
 - [x] **Drag out.** Drag files and text from the app into other apps.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
