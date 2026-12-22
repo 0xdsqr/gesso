@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -43,6 +44,14 @@ type Button struct {
 // not reach something clickable it is in, and keeps the arrow over it.
 func inert(n *ui.Node) *ui.Node {
 	return n.OnClick(func() {}).Cursor(input.CursorDefault)
+}
+
+// when returns s if on is true, and otherwise no state.
+func when(on bool, s access.State) access.State {
+	if on {
+		return s
+	}
+	return 0
 }
 
 // Node returns the button, calling onClick when it is clicked or activated
@@ -89,6 +98,7 @@ func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
 		n.Border(1, border)
 	}
 	if b.Disabled {
+		n.Access(access.Info{Role: access.Button, State: access.Disabled})
 		return inert(n)
 	}
 	return n.OnClick(onClick).Focusable()

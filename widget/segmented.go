@@ -3,6 +3,7 @@ package widget
 import (
 	"strconv"
 
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -25,6 +26,7 @@ func (s Segmented) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
 	n := ui.Row().Key(key).H(t.Size.Control).Pad(geom.All(2)).Gap(2).Align(ui.Stretch).Radius(t.Radius.M+1).Bg(c.Sunken).Border(1, c.Divider)
+	n.Access(access.Info{Role: access.RadioGroup, State: when(s.Disabled, access.Disabled)})
 	for i, label := range s.Options {
 		k := key + ":" + strconv.Itoa(i)
 		fg, bg, face := c.TextMuted, gfx.Color{}, t.Type.Body
@@ -46,6 +48,10 @@ func (s Segmented) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 		} else {
 			inert(seg)
 		}
+		seg.Access(access.Info{
+			Role:  access.Radio,
+			State: when(i == s.Selected, access.Checked|access.Active) | when(s.Disabled, access.Disabled),
+		})
 		n.Add(seg)
 	}
 	if s.Disabled || len(s.Options) == 0 {

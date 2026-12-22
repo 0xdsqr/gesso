@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -105,6 +106,10 @@ type WindowOptions struct {
 	// in window coordinates. While active, typing goes through the system's input
 	// methods, and their candidate window is placed at the caret.
 	TextInput func() (active bool, caret geom.Rect)
+
+	// Access, if set, describes the window's contents to VoiceOver and other
+	// assistive technology. A [github.com/0xdsqr/gesso/ui.Root] can.
+	Access access.Source
 }
 
 // Layout of a window with TallTitleBar, in points from the top-left corner.

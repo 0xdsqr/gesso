@@ -3,6 +3,7 @@ package widget
 import (
 	"math"
 
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -29,7 +30,8 @@ type Slider struct {
 const knob = 16
 
 // Node returns a 200-point-wide slider, calling onChange with each new value
-// from dragging or the arrow, Home and End keys.
+// from dragging or the arrow, Home and End keys. It shows no text, so name it
+// for VoiceOver with [ui.Node.AccessLabel].
 func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
@@ -54,6 +56,10 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 		cv.FillRoundRect(k, knob/2, gfx.Hex(0xffffff))
 		cv.StrokeRoundRect(k, knob/2, 1, ring)
 	}).Key(key).W(200).H(t.Size.ControlSmall).Radius(knob / 2).Version(ui.MixFloat(colors(0, rail, fill, ring, c.Shadow), frac))
+	n.Access(access.Info{
+		Role: access.Slider, State: when(s.Disabled, access.Disabled),
+		Now: float64(s.Value), Min: float64(s.Min), Max: float64(s.Max),
+	})
 	if s.Disabled {
 		return inert(n)
 	}

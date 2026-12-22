@@ -58,6 +58,8 @@ type Root struct {
 	dmg         damage
 	bg          gfx.Color
 	hasBg       bool
+	builds      uint64
+	access      accessState
 }
 
 // Ctx is passed to the view function. It answers questions about the
@@ -374,6 +376,7 @@ func (r *Root) build() {
 	a := &r.arenas[r.flip]
 	r.flip ^= 1
 	a.reset()
+	a.far = r.access.on
 	building = a
 	r.reqs = r.reqs[:0]
 	r.tree = r.view(&r.cx)
@@ -383,6 +386,7 @@ func (r *Root) build() {
 	r.placeLayers()
 	a.finish()
 	building = prev
+	r.builds++
 }
 
 func (r *Root) setHover(n *Node) bool {

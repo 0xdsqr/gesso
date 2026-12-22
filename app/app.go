@@ -14,7 +14,8 @@
 // GESSO_PNG=out.png in the environment, Run draws one frame at twice the
 // window size, writes it to that file and returns, so the interface can be
 // checked from a script or by a coding agent. GESSO_APPEARANCE=light or
-// dark picks the theme.
+// dark picks the theme. With GESSO_ACCESS=out.txt, Run instead writes what
+// VoiceOver would be told of that frame, and marks what has no name.
 //
 // Programs that need more control use [github.com/0xdsqr/gesso/platform]
 // directly; Run is a few dozen lines on top of it.
@@ -85,6 +86,11 @@ func Run(root *ui.Root, o Options) error {
 	if path := os.Getenv("GESSO_PNG"); path != "" {
 		return SavePNG(path, Render(root, o.Width, o.Height, 2))
 	}
+	if path := os.Getenv("GESSO_ACCESS"); path != "" {
+		root.AccessTree() // asks, so that the frame is drawn for a listener
+		Render(root, o.Width, o.Height, 1)
+		return os.WriteFile(path, []byte(root.AccessTree().String()), 0o644)
+	}
 
 	var win *platform.Window
 	return platform.Run(platform.Options{
@@ -105,6 +111,7 @@ func Run(root *ui.Root, o Options) error {
 				Draw:      root.Draw,
 				Event:     func(ev input.Event) bool { return root.Dispatch(ev, win) },
 				TextInput: root.TextInput,
+				Access:    root,
 				Closed:    platform.Quit,
 			}
 			if o.Window != nil {

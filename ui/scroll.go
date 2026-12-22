@@ -87,7 +87,7 @@ func (r *Root) scrollTarget(ev input.Event) *Node {
 func (r *Root) pruneScroll() {
 	live := r.arenas[r.flip^1].scrolled
 	for k := range r.scroll {
-		if !slices.Contains(live, k) {
+		if !slices.ContainsFunc(live, func(s scrolled) bool { return s.key == k }) {
 			delete(r.scroll, k)
 			delete(r.glides, k)
 		}

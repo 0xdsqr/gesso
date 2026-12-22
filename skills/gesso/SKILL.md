@@ -52,6 +52,7 @@ State can also live in your own struct with a method as the view (`ui.NewRoot(s.
 Every frame comes from the same CPU renderer with or without a window, so you can look at exactly what the user will see:
 
 - Any program using `app.Run`: `GESSO_PNG=out.png GESSO_APPEARANCE=dark go run .` draws one frame at 2× and exits. Then open the PNG and look at it. Do this after every visual change, in both `light` and `dark`.
+- `GESSO_ACCESS=out.txt go run .` writes what VoiceOver would be told, one line per element. Give everything marked `unnamed` an `.AccessLabel`. In tests, `root.AccessTree().String()` gives the same, which is also an easy way to assert what is on screen, and `root.AccessDo` presses and types.
 - In tests or tools: `c := app.Render(root, 800, 600, 2)` returns the canvas; `app.SavePNG(path, c)` writes it.
 - Drive input before rendering with `root.Handle(input.Event{...})` and `root.Draw(c)` after each event: `MouseMove` to hover, `MouseDown`/`MouseUp` at a node's centre to click (`root.Find(key).Frame()`), `KeyDown` with `Key` and `Text` to type, `root.Focus(key)` to focus. `cmd/shots/main.go` has a small driver that does this.
 - Unit-test logic with `ui.NewRoot`, a `gfx.NewCanvas`, `root.Draw`, and `root.Find(key)` to assert frames and state. See `ui/helpers_test.go`.
@@ -87,6 +88,18 @@ Overlays: `cx.Overlay(ui.Overlay{Anchor: key, Place: ui.BelowEnd, OnDismiss: clo
 - `platform.NewStatusItem(platform.StatusItemOptions{Icon: canvas, Menu: func() []platform.MenuItem {...}})` adds a menu bar item. `Menu` runs each time it opens, so build it from state. For an app with no Dock icon, use `platform.Run` with `MenuBarOnly`.
 - `platform.Notify(platform.Notification{ID, Title, Body, Buttons}, done)` sends a notification; clicks arrive in `platform.Options.NotificationClicked`. It needs a signed `.app` bundle: under `go run`, `done` gets `platform.ErrNotBundled`.
 - `go run github.com/0xdsqr/gesso/cmd/bundle -name Chat -id com.example.chat -icon icon.svg ./cmd/chat` makes `Chat.app`, signed for this Mac. `-arch arm64,amd64` makes it universal; `-sign` and `-notarize` prepare it for other people (see `docs/packaging.md`).
+
+## VoiceOver
+
+Text, buttons, fields, lists and every widget describe themselves. You add:
+
+- A name for what shows no text: `.AccessLabel("Send")` on icon buttons, sliders, selects, segmented controls and progress bars. A tooltip or a placeholder also counts.
+- What a custom control or drawing is: `.Access(access.Info{Role: access.Slider, Now: v, Max: 100})`. `access.Heading` marks titles, `access.Hidden` leaves decoration out. Text painted with `ui.Draw` is invisible to VoiceOver until it has a label.
+- `window.Announce("Upload finished")` for news away from where the user is.
+
+A description that takes work to make can wait until `cx.Listening()`.
+
+With `platform.OpenWindow` instead of `app.Run`, set `Access: root` in the options.
 
 ## Theme
 

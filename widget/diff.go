@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/diff"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
@@ -474,8 +475,33 @@ func (d Diff) Node(cx *ui.Ctx, key string) *ui.Node {
 		}
 		sl, sr, h := v.rowSpans(i, row, hl)
 		ver := ui.Mix(ui.Mix(ui.Mix(seed, h), uint64(uintptr(unsafe.Pointer(row.l)))), uint64(uintptr(unsafe.Pointer(row.r))))
-		return ui.Draw(func(c *gfx.Canvas, r geom.Rect) { p.line(c, r, row, sl, sr) }).Version(ver)
+		n := ui.Draw(func(c *gfx.Canvas, r geom.Rect) { p.line(c, r, row, sl, sr) }).Version(ver)
+		if cx.Listening() {
+			n.Access(row.access())
+		}
+		return n
 	}).Key(key).Focusable().Bg(lk.base)
+}
+
+// access says what a line is and holds.
+func (d diffRow) access() access.Info {
+	i := access.Info{Role: access.Text}
+	l := d.l
+	if l == nil {
+		l = d.r
+	}
+	i.Value = l.Text
+	switch {
+	case d.l != nil && d.r != nil && d.l != d.r:
+		i.Label, i.Value = "Changed", d.l.Text+" to "+d.r.Text
+	case l.Kind == diff.Added:
+		i.Label = "Added"
+	case l.Kind == diff.Removed:
+		i.Label = "Removed"
+	case l.Text == "":
+		i.Label = "Blank"
+	}
+	return i
 }
 
 func spansHash(h uint64, ss []Span) uint64 {
@@ -505,6 +531,11 @@ func (p *diffPaint) gapRow(cx *ui.Ctx, key string, v *diffView, g int, seed uint
 	k := key + ":gap:" + strconv.Itoa(g)
 	hover := expandable && cx.Hovered(k)
 	n := ui.Draw(func(c *gfx.Canvas, r geom.Rect) { p.gap(c, r, head, section, label, expandable, hover) })
+	info := access.Info{Role: access.Text, Label: label, Value: head}
+	if expandable {
+		info = access.Info{Role: access.Button, Label: label, Help: "Show more of them"}
+	}
+	n.Access(info)
 	n.Version(ui.Mix(ui.Mix(ui.MixString(ui.MixString(ui.MixString(seed, head), section), label), boolBits(expandable)), boolBits(hover)))
 	if expandable {
 		n.Key(k).OnClick(func() { v.expand(g) })

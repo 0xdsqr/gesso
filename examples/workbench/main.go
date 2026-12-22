@@ -269,9 +269,9 @@ func (a *app) main(cx *ui.Ctx, t *theme.Theme) *ui.Node {
 		ui.Row(
 			ui.Icon(icClip, 17, c.TextMuted),
 			ui.Spacer(),
-			widget.Select{Options: []string{"Fast", "Balanced", "Deep"}, Selected: a.model, Width: 130}.Node(cx, "model", func(i int) { a.model = i }),
+			widget.Select{Options: []string{"Fast", "Balanced", "Deep"}, Selected: a.model, Width: 130}.Node(cx, "model", func(i int) { a.model = i }).AccessLabel("Model"),
 			ui.Icon(icMic, 17, c.TextMuted),
-			ui.Row(ui.Spacer(), ui.Icon(icSend, 16, c.TextOnAccent), ui.Spacer()).Key("send").W(32).H(32).Align(ui.Center).Radius(16).Bg(c.Accent).OnClick(func() {}),
+			ui.Row(ui.Spacer(), ui.Icon(icSend, 16, c.TextOnAccent), ui.Spacer()).Key("send").W(32).H(32).Align(ui.Center).Radius(16).Bg(c.Accent).OnClick(func() {}).AccessLabel("Send"),
 		).Gap(t.Space.M).Align(ui.Center),
 	).W(720).Gap(t.Space.S).Pad(geom.All(t.Space.M)).Radius(18).Bg(c.Surface).Border(1, c.Border)
 

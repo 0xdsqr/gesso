@@ -247,7 +247,7 @@ func (a *app) thread(cx *ui.Ctx, t *theme.Theme) *ui.Node {
 	}
 	composer := ui.Row(
 		widget.TextInput{Field: &a.draft, Placeholder: "Message " + strings.Fields(ch.title())[0], OnSubmit: func(string) { a.send() }}.Node(cx, "draft").Grow(1),
-		ui.Row(ui.Spacer(), ui.Icon(sendIcon, 16, c.TextOnAccent), ui.Spacer()).Key("send").W(32).H(32).Align(ui.Center).Radius(16).Bg(send).OnClick(a.send),
+		ui.Row(ui.Spacer(), ui.Icon(sendIcon, 16, c.TextOnAccent), ui.Spacer()).Key("send").W(32).H(32).Align(ui.Center).Radius(16).Bg(send).OnClick(a.send).AccessLabel("Send"),
 	).Gap(t.Space.S).Align(ui.Center).Pad(geom.Sym(t.Space.M, t.Space.XL))
 
 	return ui.Col(

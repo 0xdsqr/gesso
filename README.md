@@ -88,6 +88,7 @@ That makes `Chat.app`, with its icon and a signature, in plain Go: it needs no X
 - **Widgets.** Buttons, toggles, sliders, selects, tabs, text inputs and text areas, drawn from a light and dark theme.
 - **Menus and overlays.** Popovers, context menus, tooltips and modal dialogs.
 - **Keyboard first.** Focus rings, Tab navigation, shortcuts, input methods, and text editing with selection and undo.
+- **VoiceOver.** Widgets describe themselves to macOS's accessibility API, and your own drawings can too.
 - **Virtualized lists.** Only the rows on screen are built, so long lists cost the same as short ones.
 - **At home on the Mac.** Native file dialogs and alerts, menu bar items, notifications, the keychain, and a light or dark theme that follows the system.
 - **Drag and drop.** Within the window, in from other apps, and out to them.

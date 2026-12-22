@@ -230,7 +230,7 @@ func (n *Node) arrange(r geom.Rect, offsets scrollOffsets) {
 		offsets[n.key] = off
 		pos = -float32(off)
 		if building != nil {
-			building.scrolled = append(building.scrolled, n.key)
+			building.scrolled = append(building.scrolled, scrolled{n.key, off})
 		}
 	}
 	_, availCross := split(n.axis, inner.Size())

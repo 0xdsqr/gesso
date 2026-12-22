@@ -3,6 +3,7 @@ package widget
 import (
 	"strconv"
 
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -87,6 +88,7 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 	// The items scroll when there are more than the window has room for.
 	list := ui.Col().Key(key + ":items").Gap(1).ScrollY().MaxH(cx.Size().H)
 	panel := ui.Col(list).Key(key).Pad(geom.All(5)).Bg(c.Raised).Radius(t.Radius.L).Border(1, c.Border).Shadow(c.Shadow, 16, 4)
+	panel.Access(access.Info{Role: access.Menu})
 	if m.Width > 0 {
 		panel.W(m.Width)
 	}
@@ -137,6 +139,10 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 		if it.Shortcut != "" {
 			row.Add(ui.Label(it.Shortcut, t.Type.Small, sub))
 		}
+		row.Access(access.Info{
+			Role: access.MenuItem, Label: it.Label, Help: it.Shortcut,
+			State: when(i == st.active, access.Active) | when(it.Checked, access.Checked) | when(it.Disabled, access.Disabled),
+		})
 		if !it.Disabled {
 			row.OnClick(func() { run(i) })
 		} else {
@@ -199,9 +205,10 @@ func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 	t := cx.Theme()
 	c := t.Color
 	open := cx.Open(key) && !s.Disabled
-	label, fg := s.Placeholder, c.TextSubtle
+	label, value, fg := s.Placeholder, "", c.TextSubtle
 	if s.Selected >= 0 && s.Selected < len(s.Options) {
-		label, fg = s.Options[s.Selected], c.Text
+		value, fg = s.Options[s.Selected], c.Text
+		label = value
 	}
 	bg, border, chevron := c.Raised, c.Border, c.TextMuted
 	switch {
@@ -216,6 +223,7 @@ func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 		ui.Label(label, t.Type.Body, fg).Grow(1),
 		ui.Draw(func(cv *gfx.Canvas, r geom.Rect) { ChevronDownIcon(cv, r, chevron) }).W(14).H(14).Version(ui.MixColor(0, chevron)),
 	).Key(key).H(t.Size.Control).Gap(t.Space.S).Pad(geom.Insets{Left: 10, Right: 8}).Align(ui.Center).Radius(t.Radius.M).Bg(bg).Border(1, border)
+	n.Access(access.Info{Role: access.PopUp, Value: value, State: when(open, access.Expanded) | when(s.Disabled, access.Disabled)})
 	if s.Width > 0 {
 		n.W(s.Width)
 	}
@@ -280,8 +288,9 @@ func (d Dialog) Show(cx *ui.Ctx, key string, onDismiss func()) {
 		const margin = 4
 		pad := t.Space.XL - margin
 		n := ui.Col().Key(key).W(w).Gap(t.Space.M-margin).Pad(geom.All(pad)).Bg(c.Raised).Radius(t.Radius.L+2).Border(1, c.Border).Shadow(c.Shadow, 28, 10)
+		n.Access(access.Info{Role: access.Dialog, Label: d.Title})
 		if d.Title != "" {
-			n.Add(ui.Label(d.Title, t.Type.Title, c.Text).Pad(geom.Insets{Top: margin, Left: margin, Right: margin}))
+			n.Add(ui.Label(d.Title, t.Type.Title, c.Text).Access(access.Info{Role: access.Heading}).Pad(geom.Insets{Top: margin, Left: margin, Right: margin}))
 		}
 		if d.Message != "" || d.Body != nil {
 			content := ui.Col().Key(key + ":content").Gap(t.Space.M).Pad(geom.All(margin)).ScrollY().MaxH(cx.Size().H)

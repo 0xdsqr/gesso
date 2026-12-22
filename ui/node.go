@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -245,6 +246,7 @@ type nodeExt struct {
 	onKey     func(input.Event) bool
 	onRawKey  func(input.Event) bool
 	shortcuts []shortcut
+	access    *access.Info
 }
 
 type shortcut struct {

@@ -74,7 +74,8 @@ func main() {
 						perf.Record("first-draw")
 					}
 				},
-				Event: func(ev input.Event) bool { return root.Dispatch(ev, win) },
+				Event:  func(ev input.Event) bool { return root.Dispatch(ev, win) },
+				Access: root,
 				FirstFrame: func() {
 					probe.FirstFrame(os.Stdout, map[string]any{"font": font.Name()}, func() { platform.Post(platform.Quit) })
 				},

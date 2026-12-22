@@ -12,7 +12,21 @@ type listSpec struct {
 	row    func(i int) *Node
 	first  int
 	reveal int // row to scroll into view, plus one; 0 for none
+
+	// While assistive technology listens, the rows of the children, and some
+	// out of view on either side.
+	rows []int
+	far  []farRow
 }
+
+// farRow is a row that is not in view.
+type farRow struct {
+	i int
+	n *Node
+}
+
+// mostFar is how many rows out of view are built on either side.
+const mostFar = 50
 
 // List returns a vertically scrolling list of count rows, each rowHeight
 // points tall. Only the rows in view are built, by calling row with their
@@ -58,13 +72,17 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 		off = min(max(off, 0), n.scrollMax)
 		offsets[n.key] = off
 		if building != nil {
-			building.scrolled = append(building.scrolled, n.key)
+			building.scrolled = append(building.scrolled, scrolled{n.key, off})
 		}
 	}
 	first := max(int(math.Floor(off/step)), 0)
 	last := min(int(math.Ceil((off+height)/step)), l.count)
 	l.first = first
 	n.children = n.children[:0]
+	at := func(i int) geom.Rect {
+		return geom.Rect{X: inner.X, Y: inner.Y + float32(float64(i)*step-off), W: inner.W, H: l.rowH}
+	}
+	far := building != nil && building.far
 	for i := first; i < last; i++ {
 		c := l.row(i)
 		if c == nil {
@@ -72,7 +90,27 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 		}
 		n.Add(c)
 		c.forget()
-		c.place(geom.Rect{X: inner.X, Y: inner.Y + float32(float64(i)*step-off), W: inner.W, H: l.rowH}, offsets)
+		c.place(at(i), offsets)
+		if far {
+			l.rows = append(l.rows, i)
+		}
+	}
+	if !far {
+		return
+	}
+	add := func(i int) {
+		if c := l.row(i); c != nil {
+			c.forget()
+			c.place(at(i), nil)
+			l.far = append(l.far, farRow{i, c})
+		}
+	}
+	more := min(max(last-first, 1), mostFar)
+	for i := max(first-more, 0); i < first; i++ {
+		add(i)
+	}
+	for i := max(last, first); i < min(last+more, l.count); i++ {
+		add(i)
 	}
 }
 

@@ -1,6 +1,7 @@
 package widget
 
 import (
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -91,7 +92,7 @@ func fieldLook(cx *ui.Ctx, key string, disabled bool) (ui.TextFieldStyle, gfx.Co
 
 func fieldInput(cx *ui.Ctx, n *ui.Node, f *ui.TextField, disabled bool, change, submit func(string)) *ui.Node {
 	if disabled {
-		return n.Cursor(input.CursorDefault)
+		return n.Cursor(input.CursorDefault).Access(access.Info{Role: access.TextField, State: access.Disabled})
 	}
 	return n.Cursor(input.CursorText).Focusable().OnPointer(func(ev input.Event, _ geom.Rect) { f.Pointer(ev) }).OnKey(func(ev input.Event) bool {
 		if ev.Key == input.KeyEnter && submit != nil && ev.Mods&input.Shift == 0 {

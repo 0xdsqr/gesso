@@ -83,6 +83,9 @@ func (*Window) RequestFrame() {}
 // InvalidateAfter does nothing.
 func (*Window) InvalidateAfter(time.Duration) {}
 
+// Announce does nothing.
+func (*Window) Announce(string) {}
+
 // SetCursor does nothing.
 func (*Window) SetCursor(input.Cursor) {}
 

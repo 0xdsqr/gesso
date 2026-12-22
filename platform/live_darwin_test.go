@@ -169,6 +169,8 @@ func live() error {
 				}
 			}
 		}
+		end := finish
+		finish = func() { liveAccess(check, end) }
 		w.SetCursor(input.CursorText)
 		w.SetAppearance(true, gfx.Color{R: 20, G: 20, B: 24, A: 255})
 		w.Alert(AlertOptions{Message: "Testing", Buttons: []string{"Yes", "No"}}, func(b int) {
@@ -216,7 +218,7 @@ func live() error {
 					Post(steps)
 				},
 			})
-			time.AfterFunc(10*time.Second, func() { Post(func() { fail("timed out"); Quit() }) })
+			time.AfterFunc(20*time.Second, func() { Post(func() { fail("timed out"); Quit() }) })
 		},
 	})
 	if err != nil {

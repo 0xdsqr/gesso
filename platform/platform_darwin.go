@@ -40,13 +40,14 @@ type Window struct {
 	surfaces             surfaces
 	cursor               input.Cursor
 	event                objc.ID
-	open                 bool
+	open, opening        bool
 	firstDone            bool
 	wantFrame            bool
 	ime                  imeState
 	controlClick         bool // a press with Control stands for the right button
 	fullScreen, wantFull bool
 	sheets               []*sheet
+	ax                   axState
 }
 
 // Run starts the application and blocks until [Quit] is called. Open windows
@@ -185,7 +186,9 @@ func OpenWindow(o WindowOptions) *Window {
 	first := len(app.byWindow) == 0
 	app.byView[v], app.byWindow[ns] = w, w
 	ns.Send(sel("center"))
+	w.opening = true
 	w.Focus()
+	w.opening = false
 	if first {
 		perf.Record("platform:window")
 	}
@@ -363,6 +366,7 @@ func (w *Window) closed() {
 		w.link = 0
 	}
 	w.endSheets()
+	w.axClose()
 	w.surfaces.release()
 	delete(app.byView, w.view)
 	delete(app.byWindow, w.ns)
@@ -395,6 +399,9 @@ func (w *Window) present() {
 	c.Resize(pw, ph, float32(scale))
 	c.Damage = geom.Rect{W: float32(bounds.W), H: float32(bounds.H)}
 	w.opts.Draw(c)
+	if w.open {
+		w.axChanged()
+	}
 	if !w.open || c.Damage.Empty() && w.firstDone {
 		return
 	}
@@ -510,7 +517,15 @@ func registerClasses() error {
 			m.ReturnUint(answer)
 		}},
 		onWindow("windowWillClose:", (*Window).closed),
-		onWindow("windowDidBecomeKey:", func(w *Window) { w.dispatch(0, input.Event{Kind: input.Activate}) }),
+		onWindow("windowDidBecomeKey:", func(w *Window) {
+			activate := func() { w.dispatch(0, input.Event{Kind: input.Activate}) }
+			if w.opening {
+				// The program does not have the window yet.
+				Post(activate)
+				return
+			}
+			activate()
+		}),
 		onWindow("windowDidResignKey:", func(w *Window) { w.dispatch(0, input.Event{Kind: input.Deactivate}) }),
 		onWindow("windowDidEnterFullScreen:", func(w *Window) { w.fullScreenIs(true) }),
 		onWindow("windowDidExitFullScreen:", func(w *Window) { w.fullScreenIs(false) }),
@@ -593,6 +608,7 @@ func registerClasses() error {
 	}
 	methods = append(methods, imeMethods()...)
 	methods = append(methods, dragSourceMethods()...)
+	methods = append(methods, axViewMethods()...)
 	_, err = objc.NewClass("GessoView", class("NSView"), []string{"NSTextInputClient", "NSDraggingSource"}, methods)
 	if err != nil {
 		return fmt.Errorf("platform: register view: %w", err)

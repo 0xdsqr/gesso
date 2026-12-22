@@ -1,5 +1,7 @@
 package ui
 
+import "github.com/0xdsqr/gesso/access"
+
 const (
 	nodeChunk = 256
 	kidChunk  = 4096
@@ -13,9 +15,18 @@ type arena struct {
 	kids  pool[*Node]
 	exts  pool[nodeExt]
 	lists pool[listSpec]
+	infos pool[access.Info]
 
-	// scrolled holds the keys of the scrolling nodes laid out.
-	scrolled []string
+	// scrolled holds the scrolling nodes laid out.
+	scrolled []scrolled
+	// far has lists build rows out of view too, for assistive technology.
+	far bool
+}
+
+// scrolled is a scrolling node and how far down it was laid out.
+type scrolled struct {
+	key string
+	off float64
 }
 
 func (a *arena) reset() {
@@ -23,6 +34,7 @@ func (a *arena) reset() {
 	a.kids.reset()
 	a.exts.reset()
 	a.lists.reset()
+	a.infos.reset()
 	a.scrolled = a.scrolled[:0]
 }
 
@@ -31,6 +43,7 @@ func (a *arena) finish() {
 	a.kids.trim()
 	a.exts.trim()
 	a.lists.trim()
+	a.infos.trim()
 }
 
 type pool[T any] struct {

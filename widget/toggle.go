@@ -3,6 +3,7 @@ package widget
 import (
 	"time"
 
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/ui"
@@ -51,6 +52,7 @@ func (b Checkbox) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	if b.Label != "" {
 		n.Add(ui.Label(b.Label, t.Type.Body, label))
 	}
+	n.Access(access.Info{Role: access.Checkbox, State: when(b.Checked, access.Checked) | when(b.Disabled, access.Disabled)})
 	if b.Disabled {
 		return inert(n)
 	}
@@ -94,6 +96,7 @@ func (s Switch) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 	if s.Label != "" {
 		n.Add(ui.Label(s.Label, t.Type.Body, label))
 	}
+	n.Access(access.Info{Role: access.Switch, State: when(s.On, access.Checked) | when(s.Disabled, access.Disabled)})
 	if s.Disabled {
 		return inert(n)
 	}

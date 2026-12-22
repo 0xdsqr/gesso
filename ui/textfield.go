@@ -59,29 +59,30 @@ type TextField struct {
 	scrollX float32
 	rect    geom.Rect
 
-	face      *text.Face
-	mask      rune
-	shownRev  uint32
-	shown     string
-	buf       []byte    // for encode
-	carets    []float32 // how wide the text before each rune is
-	mixed     bool      // some of the text runs from right to left
-	seen      []seenLine
-	wrapW     float32
-	wrapRev   uint32
-	wrapFace  *text.Face
-	wrapMask  rune
-	lines     []span
-	lineBytes []span
-	lineH     float32
-	unit      int
-	dragLo    int
-	dragHi    int
-	hasCarets bool
-	markAt    int
-	markLen   int
-	caret     geom.Rect
-	id        uint64 // tells fields apart for partial repaint
+	face        *text.Face
+	mask        rune
+	shownRev    uint32
+	shown       string
+	buf         []byte    // for encode
+	carets      []float32 // how wide the text before each rune is
+	mixed       bool      // some of the text runs from right to left
+	seen        []seenLine
+	wrapW       float32
+	wrapRev     uint32
+	wrapFace    *text.Face
+	wrapMask    rune
+	lines       []span
+	lineBytes   []span
+	lineH       float32
+	unit        int
+	dragLo      int
+	dragHi      int
+	hasCarets   bool
+	markAt      int
+	markLen     int
+	caret       geom.Rect
+	placeholder string
+	id          uint64 // tells fields apart for partial repaint
 
 	// A caret between two lines a long word is broken over is at the end of
 	// the first if it was sent there, which endAt, one more than its place,
@@ -808,6 +809,7 @@ func (f *TextField) styleVersion(st TextFieldStyle, placeholder string, focused 
 // keep the caret in view. The caret and selection show only when focused.
 // Size the node yourself; the text is centred vertically in it.
 func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *Node {
+	f.placeholder = placeholder
 	f.prepare(st.Face, st.Mask)
 	m := st.Face.Metrics()
 	ver := f.version(st, placeholder, focused)
@@ -923,7 +925,8 @@ func wrapArea(txt []rune, carets []float32, width float32, out []span) []span {
 // and grows to fit its lines, never shorter than minLines. A width of zero
 // or less takes the width from layout.
 func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool, width, lineHeight float32, minLines int) *Node {
-	f.lineH = lineHeight
+	f.lineH, f.placeholder = lineHeight, placeholder
+	f.prepare(st.Face, st.Mask)
 	ver := MixFloat(Mix(f.styleVersion(st, placeholder, focused), uint64(minLines)), lineHeight)
 	node := Draw(func(c *gfx.Canvas, r geom.Rect) {
 		f.rect = r

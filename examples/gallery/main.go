@@ -177,10 +177,10 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	progress := float32(s.volume) / 100
 	status := section("TABS AND PROGRESS",
 		widget.Tabs{Options: []string{"Overview", "Activity", "Settings"}, Selected: s.tab}.Node(cx, "tabs", func(i int) { s.tab = i }),
-		row(ui.Label("Upload", t.Type.Body, c.Text).W(80), widget.Progress{Value: progress}.Node(cx).Grow(1), ui.Label(strconv.Itoa(int(s.volume))+"%", t.Type.Small, c.TextMuted).W(32)),
+		row(ui.Label("Upload", t.Type.Body, c.Text).W(80), widget.Progress{Value: progress}.Node(cx).AccessLabel("Upload").Grow(1), ui.Label(strconv.Itoa(int(s.volume))+"%", t.Type.Small, c.TextMuted).W(32)),
 		row(
 			widget.Switch{Label: "Syncing", On: s.busy}.Node(cx, "busy", func(v bool) { s.busy = v }).W(110),
-			widget.Progress{Indeterminate: s.busy, Value: 0}.Node(cx).Grow(1),
+			widget.Progress{Indeterminate: s.busy, Value: 0}.Node(cx).AccessLabel("Syncing").Grow(1),
 		),
 	)
 
@@ -233,15 +233,15 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	choices := section("CHOICES",
 		row(
 			ui.Label("Appearance", t.Type.Body, c.Text).Grow(1),
-			widget.Segmented{Options: []string{"System", "Light", "Dark"}, Selected: s.appearance}.Node(cx, "appearance", func(i int) { s.appearance = i }),
+			widget.Segmented{Options: []string{"System", "Light", "Dark"}, Selected: s.appearance}.Node(cx, "appearance", func(i int) { s.appearance = i }).AccessLabel("Appearance"),
 		),
 		row(
 			ui.Label("Period", t.Type.Body, c.Text).Grow(1),
-			widget.Segmented{Options: []string{"Day", "Week", "Month"}, Selected: s.period}.Node(cx, "period", func(i int) { s.period = i }),
+			widget.Segmented{Options: []string{"Day", "Week", "Month"}, Selected: s.period}.Node(cx, "period", func(i int) { s.period = i }).AccessLabel("Period"),
 		),
 		row(
 			ui.Label("Volume", t.Type.Body, c.Text).Grow(1),
-			widget.Slider{Value: s.volume, Max: 100, Step: 1}.Node(cx, "volume", func(v float32) { s.volume = v }),
+			widget.Slider{Value: s.volume, Max: 100, Step: 1}.Node(cx, "volume", func(v float32) { s.volume = v }).AccessLabel("Volume"),
 			ui.Label(strconv.Itoa(int(s.volume)), t.Type.Body, c.TextMuted).W(28),
 		),
 	)
@@ -301,7 +301,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 	}
 	overlays := section("OVERLAYS",
 		row(
-			widget.Select{Options: []string{"Newest first", "Oldest first", "Most active", "Alphabetical"}, Selected: s.sort, Width: 180}.Node(cx, "sort", func(i int) { s.sort = i }),
+			widget.Select{Options: []string{"Newest first", "Oldest first", "Most active", "Alphabetical"}, Selected: s.sort, Width: 180}.Node(cx, "sort", func(i int) { s.sort = i }).AccessLabel("Sort by"),
 			widget.Button{Label: "Help"}.Node(cx, "help", func() {}).Tooltip("Opens the guide in your browser"),
 			ui.Spacer(),
 			widget.Button{Label: "More", Trailing: widget.ChevronDownIcon}.Node(cx, "more", func() { s.more = !s.more }),
@@ -596,6 +596,7 @@ func main() {
 				},
 				Event:     func(ev input.Event) bool { return root.Dispatch(ev, win) },
 				TextInput: root.TextInput,
+				Access:    root,
 				FirstFrame: func() {
 					probes.FirstFrame(os.Stdout, nil, func() { platform.Post(platform.Quit) })
 				},

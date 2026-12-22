@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/0xdsqr/gesso/access"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -44,13 +45,14 @@ func (s Tabs) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 				cv.FillRoundRect(geom.Rect{X: r.X + 4, Y: r.MaxY() - 2, W: r.W - 8, H: 2}, 1, line)
 			}).Version(ui.MixColor(0, line)),
 		).Key(k).H(t.Size.Control + 6)
+		tab.Access(access.Info{Role: access.Tab, State: when(on, access.Checked|access.Active)})
 		if !on {
 			tab.OnClick(func() { onChange(i) })
 		}
 		row.Add(tab)
 	}
 	sel, count := s.Selected, len(s.Options)
-	return ui.Col(row, ui.Col().H(1).Bg(c.Divider)).Focusable().Key(key + ":bar").OnKey(func(ev input.Event) bool {
+	return ui.Col(row, ui.Col().H(1).Bg(c.Divider)).Access(access.Info{Role: access.TabList}).Focusable().Key(key + ":bar").OnKey(func(ev input.Event) bool {
 		if ev.Mods&^input.Shift != 0 {
 			return false
 		}
@@ -99,5 +101,6 @@ func (p Progress) Node(cx *ui.Ctx) *ui.Node {
 		cv.PushClip(r)
 		cv.FillRoundRect(geom.Rect{X: x, Y: r.Y, W: w, H: r.H}, r.H/2, fill)
 		cv.PopClip()
-	}).H(6).Version(ui.MixFloat(ui.MixFloat(colors(boolBits(indeterminate), track, fill), value), phase))
+	}).H(6).Version(ui.MixFloat(ui.MixFloat(colors(boolBits(indeterminate), track, fill), value), phase)).
+		Access(access.Info{Role: access.Progress, State: when(indeterminate, access.Indeterminate), Now: float64(value), Max: 1})
 }

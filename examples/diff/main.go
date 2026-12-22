@@ -38,7 +38,7 @@ func (s *state) view(cx *ui.Ctx) *ui.Node {
 		ui.Label("Review changes", t.Type.Title, c.Text),
 		ui.Label("1 file", t.Type.Body, c.TextSubtle),
 		ui.Spacer(),
-		widget.Segmented{Options: []string{"Unified", "Split"}, Selected: mode}.Node(cx, "mode", func(i int) { s.split = i == 1 }),
+		widget.Segmented{Options: []string{"Unified", "Split"}, Selected: mode}.Node(cx, "mode", func(i int) { s.split = i == 1 }).AccessLabel("Layout"),
 	).H(52).Gap(t.Space.S).Align(ui.Center).Pad(geom.Insets{Left: 92, Right: t.Space.L}).DragWindow()
 
 	f := s.file
