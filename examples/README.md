@@ -2,7 +2,7 @@
 
 Every picture here was drawn by the code beside it, headlessly, with `go run ./cmd/shots`. Nothing is mocked up: the shots come from the same CPU renderer a window uses, at 2× scale, in the light or dark theme to match your system.
 
-The full apps sit next to this file: [workbench](workbench), [chat](chat), [diff](diff) and the interactive [gallery](gallery) of every widget; [hello](hello) and [rows](rows) are the launch benchmarks. Run any of them with `go run ./examples/chat`, or draw one to a file with `GESSO_PNG=chat.png go run ./examples/chat`. The feature scenes below live in [cmd/shots/scenes.go](../cmd/shots/scenes.go).
+The full apps sit next to this file: [workbench](workbench), [chat](chat), [diff](diff), [tiles](tiles) on an infinite canvas, and the interactive [gallery](gallery) of every widget; [hello](hello) and [rows](rows) are the launch benchmarks. Run any of them with `go run ./examples/chat`, or draw one to a file with `GESSO_PNG=chat.png go run ./examples/chat`. The feature scenes below live in [cmd/shots/scenes.go](../cmd/shots/scenes.go).
 
 Every view is a plain Go function from a [ui.Ctx](https://pkg.go.dev/github.com/0xdsqr/gesso/ui#Ctx) to a tree of [ui.Node](https://pkg.go.dev/github.com/0xdsqr/gesso/ui#Node)s, rebuilt each frame. State lives in your own variables, or in [ui.State](https://pkg.go.dev/github.com/0xdsqr/gesso/ui#State) keyed by name as here.
 
@@ -158,7 +158,7 @@ func textScene(cx *ui.Ctx) *ui.Node {
 
 ## Font fallback and colour emoji
 
-scripts draws text in several writing systems and colour emoji, including skin tones, flags and joined sequences. Characters missing from the UI font come from system fonts, loaded the first time they are needed. Scripts that need shaping, such as Arabic, Hebrew, Thai and Devanagari, wait on the text shaping work in docs/features.md.
+scripts draws text in several writing systems and colour emoji, including skin tones, flags and joined sequences. Characters missing from the UI font come from system fonts, loaded the first time they are needed. Arabic letters join and run from right to left, and Hebrew, Thai and Indic letters stack with their marks.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/scripts-dark.png">
@@ -477,6 +477,27 @@ func drag(cx *ui.Ctx) *ui.Node {
 		columns.Add(col)
 	}
 	return columns
+}
+```
+
+## Infinite canvas and tiles
+
+tiles shows panels on a board without edges, arranged like the windows of a tiling window manager and zoomed out. Two fingers move around and a pinch zooms; tiles are moved by their titles and resized by the gaps. Everything in them works at any zoom. ui.Board is the same surface without the arrangement, for a map or a diagram.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/tiles-dark.png">
+  <img alt="Infinite canvas and tiles" src="images/tiles-light.png" width="640">
+</picture>
+
+```go
+func tiles(cx *ui.Ctx) *ui.Node {
+	t, c := cx.Theme(), cx.Theme().Color
+	return desk.Node(cx, "desk", func(id string) widget.Tile {
+		lines := ui.List(1000, 22, func(i int) *ui.Node {
+			return ui.Label(fmt.Sprintf("%s %d", id, i+1), t.Type.Mono, c.TextMuted)
+		}).Key("lines:" + id).Pad(geom.Sym(t.Space.S, t.Space.M))
+		return widget.Tile{Title: id, Body: lines, OnClose: func() { desk.Close(id) }}
+	}).Grow(1).Radius(t.Radius.L).Bg(c.Sunken).Border(1, c.Border)
 }
 ```
 

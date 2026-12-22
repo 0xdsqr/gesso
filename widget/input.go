@@ -99,7 +99,7 @@ func fieldInput(cx *ui.Ctx, n *ui.Node, f *ui.TextField, disabled bool, change, 
 			submit(f.Text())
 			return true
 		}
-		if ev.Mods&input.Command != 0 && !editShortcut(ev.Key) {
+		if ev.Mods&input.Command != 0 && (!editShortcut(ev.Key) || ev.Mods&input.Option != 0) {
 			return false
 		}
 		handled, changed := f.Key(ev, cx.Clipboard())

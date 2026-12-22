@@ -12,6 +12,7 @@ Start from a working example and change it, rather than writing from scratch:
 - [`examples`](../../examples/README.md) — one picture per feature with the exact code that drew it (from [`cmd/shots/scenes.go`](../../cmd/shots/scenes.go)).
 - [`examples/chat`](../../examples/chat) — a full app on [`app.Run`](../../app/app.go): sidebar, scrolling thread, composer.
 - [`examples/workbench`](../../examples/workbench) — a dense coding-agent workspace: threads, tool calls, spinners, an inline diff, a composer.
+- [`examples/tiles`](../../examples/tiles) — panels on an infinite canvas that tile, stack, move and zoom.
 - [`examples/gallery`](../../examples/gallery) — every widget, overlays, dialogs, drag and drop, gestures.
 
 ## The shape of an app
@@ -65,11 +66,13 @@ Every frame comes from the same CPU renderer with or without a window, so you ca
 - A child that should shrink to its content but never overflow (a chat bubble): give it a tiny grow such as `.Grow(0.0001)` next to a `Spacer()`.
 - `.ScrollY()` scrolls a column; give it a key and a height, or `.MaxH(px)` to fit its content up to a limit. `ui.List(count, rowHeight, row)` virtualizes: only visible rows are built, so 100,000 rows cost the same as 10.
 - `.Offset(dx, dy)` nudges a node visually without changing layout.
+- `ui.Board(&cam, children...)` is a surface without edges for maps, diagrams and canvases: place children with `.At(x, y)`, keep the `ui.Camera` in your state, and move it with `cam.Show(rect, 0)`, `cam.Reveal(rect)` and `cam.ZoomTo(z)`. Pan, pinch and Command-scroll work by themselves, and everything on it works at any zoom. `.Grid(32, c.Divider)` adds dots. Handlers get positions in the board's points; `cam.OnBoard(p)` says where on the board that is.
+- `widget.Tiles` arranges panels on a board like a tiling window manager: `tiles.Open(id)`, `.Stack(id)`, `.OpenRow(id)`, `.Close(id)`, `.Overview()`, and `.Node(cx, key, func(id string) widget.Tile {...})`. See [`examples/tiles`](../../examples/tiles).
 
 ## Interaction
 
 - Anything interactive needs `.Key("unique")`: clicks, hover, focus, drag, tooltips, scroll positions and `ui.State` all hang off keys. Keys must be unique among live nodes; build them from IDs (`"row:"+id`), not indexes, when items can move.
-- `.OnClick`, `.OnDoubleClick`, `.OnContextMenu(func(p geom.Point))`, `.OnPointer`, `.OnDrag`, `.OnKey`, `.Shortcut(key, mods, fn)`, `.Tooltip(s)`, `.Focusable()`.
+- `.OnClick`, `.OnDoubleClick`, `.OnContextMenu(func(p geom.Point))`, `.OnPointer`, `.OnDrag`, `.OnKey`, `.Shortcut(key, mods, fn)`, `.Tooltip(s)`, `.Focusable()`. `.KeepFocus()` has a press leave the keyboard where it is, for toolbars and splitters; `cx.FocusWithin(key)` asks about a whole subtree.
 - To send the keyboard on, as to a remote screen or a game, `.Focusable().OnRawKey(fn)` gets `KeyDown`, `KeyUp`, `ModifierKey` and `Deactivate` before anything else does; `ev.Code` is the key's place on the keyboard, left and right modifiers apart.
 - A node that scrolls its own content, such as a terminal, takes the wheel and trackpad with `.OnScroll(fn)`; what `fn` returns false for goes on to the `ScrollY` around it.
 - `cx.Hovered(key)`, `cx.Pressed(key)`, `cx.Focused(key)`, `cx.FocusVisible(key)` style a node from its state. Only nodes with a handler can be hovered.

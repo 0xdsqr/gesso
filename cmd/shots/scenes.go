@@ -65,6 +65,19 @@ var scenes = []scene{
 			d.send(input.Event{Kind: input.MouseMove, Pos: geom.Point{X: from.X + (to.X-from.X)*k, Y: from.Y + (to.Y-from.Y)*k}})
 		}
 	}},
+	{name: "tiles", title: "Infinite canvas and tiles", w: 640, h: 400, view: tiles, act: func(d *driver) {
+		desk.Width, desk.Height = 340, 300
+		desk.Open("editor")
+		desk.Open("server")
+		desk.Stack("tests")
+		desk.Open("notes")
+		desk.OpenRow("logs")
+		desk.Open("metrics")
+		desk.Focus("server")
+		d.r.Draw(d.c)
+		desk.Overview()
+		d.r.Draw(d.c)
+	}},
 	{name: "repaint", title: "Partial repaint", w: 520, h: 210, view: repaint, act: func(d *driver) {
 		d.click("sync")
 		damage := d.c.Damage
@@ -457,3 +470,22 @@ func repaint(cx *ui.Ctx) *ui.Node {
 
 // pause waits long enough for a tooltip to appear.
 func pause() { time.Sleep(700 * time.Millisecond) }
+
+// desk is the state of the tiles scene. A program keeps one Tiles for as long
+// as its board lives.
+var desk widget.Tiles
+
+// tiles shows panels on a board without edges, arranged like the windows of a
+// tiling window manager and zoomed out. Two fingers move around and a pinch
+// zooms; tiles are moved by their titles and resized by the gaps. Everything
+// in them works at any zoom. ui.Board is the same surface without the
+// arrangement, for a map or a diagram.
+func tiles(cx *ui.Ctx) *ui.Node {
+	t, c := cx.Theme(), cx.Theme().Color
+	return desk.Node(cx, "desk", func(id string) widget.Tile {
+		lines := ui.List(1000, 22, func(i int) *ui.Node {
+			return ui.Label(fmt.Sprintf("%s %d", id, i+1), t.Type.Mono, c.TextMuted)
+		}).Key("lines:" + id).Pad(geom.Sym(t.Space.S, t.Space.M))
+		return widget.Tile{Title: id, Body: lines, OnClose: func() { desk.Close(id) }}
+	}).Grow(1).Radius(t.Radius.L).Bg(c.Sunken).Border(1, c.Border)
+}

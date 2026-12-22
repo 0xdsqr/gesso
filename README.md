@@ -61,7 +61,7 @@ To install the skill for Claude Code, copy `skills/gesso` into `.claude/skills/`
 
 ## Examples
 
-[**examples**](examples/README.md) has a picture of every feature next to the code that drew it: layout, buttons, controls, text, colour emoji, text fields, input methods, menus, tooltips, dialogs, a 100,000-row list, focus, icons and images, custom drawing, drag and drop, and partial repaint. The apps pictured above are there too, [workbench](examples/workbench), [chat](examples/chat) and [diff](examples/diff), with the interactive [gallery](examples/gallery) of every widget, overlay, native dialog and gesture. Every picture is regenerated with `go run ./cmd/shots`.
+[**examples**](examples/README.md) has a picture of every feature next to the code that drew it: layout, buttons, controls, text, colour emoji, text fields, input methods, menus, tooltips, dialogs, a 100,000-row list, focus, icons and images, custom drawing, drag and drop, an infinite canvas, and partial repaint. The apps pictured above are there too, [workbench](examples/workbench), [chat](examples/chat) and [diff](examples/diff), with [tiles](examples/tiles) on an infinite canvas and the interactive [gallery](examples/gallery) of every widget, overlay, native dialog and gesture. Every picture is regenerated with `go run ./cmd/shots`.
 
 ## Add it
 
@@ -91,6 +91,7 @@ That makes `Chat.app`, with its icon and a signature, in plain Go: it needs no X
 - **VoiceOver.** Widgets describe themselves to macOS's accessibility API, and your own drawings can too.
 - **Virtualized lists.** Only the rows on screen are built, so long lists cost the same as short ones.
 - **At home on the Mac.** Native file dialogs and alerts, menu bar items, notifications, the keychain, and a light or dark theme that follows the system.
+- **Infinite canvas.** Pan and zoom a board without edges, with panels that tile on it like the windows of a tiling window manager.
 - **Drag and drop.** Within the window, in from other apps, and out to them.
 
 See [docs/features.md](docs/features.md) for the full list, including what's planned.

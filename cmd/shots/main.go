@@ -117,7 +117,7 @@ const readmeHead = `# Examples
 
 Every picture here was drawn by the code beside it, headlessly, with ` + "`go run ./cmd/shots`" + `. Nothing is mocked up: the shots come from the same CPU renderer a window uses, at 2× scale, in the light or dark theme to match your system.
 
-The full apps sit next to this file: [workbench](workbench), [chat](chat), [diff](diff) and the interactive [gallery](gallery) of every widget; [hello](hello) and [rows](rows) are the launch benchmarks. Run any of them with ` + "`go run ./examples/chat`" + `, or draw one to a file with ` + "`GESSO_PNG=chat.png go run ./examples/chat`" + `. The feature scenes below live in [cmd/shots/scenes.go](../cmd/shots/scenes.go).
+The full apps sit next to this file: [workbench](workbench), [chat](chat), [diff](diff), [tiles](tiles) on an infinite canvas, and the interactive [gallery](gallery) of every widget; [hello](hello) and [rows](rows) are the launch benchmarks. Run any of them with ` + "`go run ./examples/chat`" + `, or draw one to a file with ` + "`GESSO_PNG=chat.png go run ./examples/chat`" + `. The feature scenes below live in [cmd/shots/scenes.go](../cmd/shots/scenes.go).
 
 Every view is a plain Go function from a [ui.Ctx](https://pkg.go.dev/github.com/0xdsqr/gesso/ui#Ctx) to a tree of [ui.Node](https://pkg.go.dev/github.com/0xdsqr/gesso/ui#Node)s, rebuilt each frame. State lives in your own variables, or in [ui.State](https://pkg.go.dev/github.com/0xdsqr/gesso/ui#State) keyed by name as here.
 
