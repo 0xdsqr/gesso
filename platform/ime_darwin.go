@@ -11,7 +11,8 @@ const nsNotFound = uint(math.MaxInt64)
 
 type imeState struct {
 	key      objc.ID
-	consumed bool
+	consumed bool // something was done for key
+	command  bool // and that included a command
 	marked   string
 	// committed is composed text that commitMarked inserted itself. Told
 	// the composition is over, an input method may insert it again, and
@@ -41,7 +42,7 @@ func (w *Window) keyDown(self, ev objc.ID) {
 		}
 		return
 	}
-	w.ime.key, w.ime.consumed = ev, false
+	w.ime.key, w.ime.consumed, w.ime.command = ev, false, false
 	self.Send(sel("interpretKeyEvents:"), class("NSArray").Send(sel("arrayWithObject:"), ev))
 	if !w.ime.consumed && w.ime.marked == "" {
 		w.dispatch(ev, keyEvent(ev))
@@ -115,8 +116,10 @@ func utf16Len(s string) uint {
 }
 
 func (w *Window) command() {
-	if ev := w.ime.key; ev != 0 && !w.ime.consumed {
-		w.ime.consumed = true
+	// A key that ends a composition and does something besides, such as
+	// Return, comes as the text and then the command.
+	if ev := w.ime.key; ev != 0 && !w.ime.command {
+		w.ime.consumed, w.ime.command = true, true
 		w.dispatch(ev, keyEvent(ev))
 	}
 }

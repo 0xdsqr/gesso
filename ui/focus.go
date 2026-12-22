@@ -81,6 +81,16 @@ func (r *Root) focusPath() {
 	r.path = r.tree.pathTo(r.focus, r.path)
 }
 
+// rawKey offers ev to the focused node's OnRawKey handler.
+func (r *Root) rawKey(ev input.Event) bool {
+	r.focusPath()
+	if len(r.path) == 0 {
+		return false
+	}
+	e := r.path[len(r.path)-1].ext
+	return e != nil && e.onRawKey != nil && e.onRawKey(ev)
+}
+
 func (r *Root) key(ev input.Event) (handled, redraw bool) {
 	r.focusPath()
 	if ev.Kind == input.Compose && len(r.path) > 0 {

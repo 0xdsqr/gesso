@@ -23,6 +23,7 @@ var app struct {
 	nsApp    objc.ID
 	delegate objc.ID
 	running  bool
+	quitting bool
 	byView   map[objc.ID]*Window
 	byWindow map[objc.ID]*Window
 }
@@ -32,17 +33,20 @@ var app struct {
 // do nothing, except that [Window.OpenFile] and [Window.SaveFile] then run
 // their panels on their own and [Window.Alert] answers -1.
 type Window struct {
-	opts      WindowOptions
-	ns, view  objc.ID
-	link      objc.ID
-	canvas    *gfx.Canvas
-	surfaces  surfaces
-	cursor    input.Cursor
-	event     objc.ID
-	open      bool
-	firstDone bool
-	wantFrame bool
-	ime       imeState
+	opts                 WindowOptions
+	ns, view             objc.ID
+	link                 objc.ID
+	canvas               *gfx.Canvas
+	surfaces             surfaces
+	cursor               input.Cursor
+	event                objc.ID
+	open                 bool
+	firstDone            bool
+	wantFrame            bool
+	ime                  imeState
+	controlClick         bool // a press with Control stands for the right button
+	fullScreen, wantFull bool
+	sheets               []*sheet
 }
 
 // Run starts the application and blocks until [Quit] is called. Open windows
@@ -52,7 +56,7 @@ func Run(opts Options) error {
 	if app.running {
 		return errors.New("platform: Run called twice")
 	}
-	if err := loadFrameworks(); err != nil {
+	if err := needFrameworks(); err != nil {
 		return err
 	}
 	if err := registerClasses(); err != nil {
@@ -63,7 +67,7 @@ func Run(opts Options) error {
 	app.byView, app.byWindow = map[objc.ID]*Window{}, map[objc.ID]*Window{}
 
 	pool := class("NSAutoreleasePool").Send(sel("alloc")).Send(sel("init"))
-	app.nsApp = class("NSApplication").Send(sel("sharedApplication"))
+	app.nsApp = class("GessoApplication").Send(sel("sharedApplication"))
 	policy := nsActivationPolicyRegular
 	if opts.MenuBarOnly || menuBarBundle() {
 		policy = nsActivationPolicyAccessory
@@ -78,8 +82,9 @@ func Run(opts Options) error {
 		// launched. Without a bundle there is nothing to hand over.
 		_, _ = notificationCenter()
 	}
-	class("NSDistributedNotificationCenter").Send(sel("defaultCenter")).Send(sel("addObserver:selector:name:object:"),
-		app.delegate, sel("gessoAppearance:"), nsString("AppleInterfaceThemeChangedNotification"), objc.ID(0))
+	class("NSDistributedNotificationCenter").Send(sel("defaultCenter")).Send(sel("addObserver:selector:name:object:suspensionBehavior:"),
+		app.delegate, sel("gessoAppearance:"), nsString("AppleInterfaceThemeChangedNotification"), objc.ID(0),
+		uint(nsDeliverImmediately)) // also while another app is in front
 	pool.Send(sel("drain"))
 
 	app.nsApp.Send(sel("run"))
@@ -99,7 +104,8 @@ func Quit() {
 	if !app.running {
 		return
 	}
-	app.nsApp.Send(sel("stop:"), objc.ID(0))
+	app.quitting = true
+	app.nsApp.Send(sel("stop:"), objc.ID(0)) // or, if a panel runs on its own, just that
 
 	ev := class("NSEvent").Send(
 		sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
@@ -150,6 +156,9 @@ func OpenWindow(o WindowOptions) *Window {
 	}
 	if o.MinWidth > 0 || o.MinHeight > 0 {
 		ns.Send(sel("setContentMinSize:"), objc.Size{W: float64(o.MinWidth), H: float64(o.MinHeight)})
+	}
+	if !o.FixedSize {
+		ns.Send(sel("setCollectionBehavior:"), uint(nsBehaviorFullScreenPrimary))
 	}
 	ns.Send(sel("setBackgroundColor:"), nsColor(o.Background))
 	ns.Send(sel("setDelegate:"), app.delegate)
@@ -265,6 +274,10 @@ func (w *Window) SetAppearance(dark bool, bg gfx.Color) {
 
 // SystemDark reports whether the system is in dark mode.
 func SystemDark() bool {
+	// Programs ask before [Run] has loaded this.
+	if _, err := objc.Load("/System/Library/Frameworks/Foundation.framework/Foundation"); err != nil {
+		return false
+	}
 	v := class("NSUserDefaults").Send(sel("standardUserDefaults")).Send(sel("stringForKey:"), nsString("AppleInterfaceStyle"))
 	return v != 0 && goString(v) == "Dark"
 }
@@ -305,6 +318,40 @@ func (w *Window) Close() {
 	}
 }
 
+// SetFullScreen makes the window fill a screen of its own, or stop doing so.
+// The change is animated and takes about a second;
+// [WindowOptions.FullScreenChanged] tells when it is done. A window with
+// FixedSize stays as it is.
+func (w *Window) SetFullScreen(on bool) {
+	if !w.open || w.opts.FixedSize || w.wantFull == on {
+		return
+	}
+	// Asked to turn back halfway, macOS does nothing, so that waits for the
+	// change under way to finish.
+	settled := w.wantFull == w.fullScreen
+	w.wantFull = on
+	if settled {
+		w.ns.Send(sel("toggleFullScreen:"), objc.ID(0))
+	}
+}
+
+// FullScreen reports whether the window fills a screen of its own.
+func (w *Window) FullScreen() bool { return w.open && w.fullScreen }
+
+// fullScreenIs notes that a change to or from full screen is done.
+func (w *Window) fullScreenIs(on bool) {
+	turnBack := w.wantFull != on && w.wantFull == w.fullScreen
+	w.fullScreen = on
+	if turnBack {
+		w.ns.Send(sel("toggleFullScreen:"), objc.ID(0))
+	} else {
+		w.wantFull = on // the user may have done it, with the green button
+	}
+	if w.opts.FullScreenChanged != nil {
+		w.opts.FullScreenChanged(on)
+	}
+}
+
 // IsOpen reports whether the window is still open.
 func (w *Window) IsOpen() bool { return w.open }
 
@@ -315,6 +362,7 @@ func (w *Window) closed() {
 		w.link.Send(sel("release"))
 		w.link = 0
 	}
+	w.endSheets()
 	w.surfaces.release()
 	delete(app.byView, w.view)
 	delete(app.byWindow, w.ns)
@@ -394,8 +442,18 @@ func onView(name string, fn func(w *Window, ev objc.ID)) objc.Method {
 // onMouse returns a mouse event method of the view.
 func onMouse(name string, kind input.Kind, b input.Button) objc.Method {
 	return onView(name, func(w *Window, ev objc.ID) {
+		b := b
 		if kind == input.MouseDown {
 			w.commitMarked()
+			if b == input.ButtonLeft {
+				w.controlClick = modifiers(ev)&input.Control != 0
+			}
+		}
+		if b == input.ButtonMiddle && ev.Int(sel("buttonNumber")) != 2 {
+			return
+		}
+		if b == input.ButtonLeft && w.controlClick && kind != input.MouseMove {
+			b = input.ButtonRight
 		}
 		w.dispatch(ev, mouseEvent(w.view, ev, kind, b))
 	})
@@ -413,6 +471,16 @@ func onGesture(name string, kind input.Kind) objc.Method {
 func onDrag(name string, kind input.Kind) objc.Method {
 	return objc.Method{Name: name, Sig: objc.UintID, Fn: func(self objc.ID, m *objc.Msg) {
 		m.ReturnUint(dragOp(self, m.ID(), kind))
+	}}
+}
+
+// onWindow returns a method of the delegate, taking a notification about a
+// window, that runs fn with it.
+func onWindow(name string, fn func(w *Window)) objc.Method {
+	return objc.Method{Name: name, Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
+		if w := app.byWindow[m.ID().Send(sel("object"))]; w != nil {
+			fn(w)
+		}
 	}}
 }
 
@@ -441,11 +509,13 @@ func registerClasses() error {
 			}
 			m.ReturnUint(answer)
 		}},
-		{Name: "windowWillClose:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
-			if w := app.byWindow[m.ID().Send(sel("object"))]; w != nil {
-				w.closed()
-			}
-		}},
+		onWindow("windowWillClose:", (*Window).closed),
+		onWindow("windowDidBecomeKey:", func(w *Window) { w.dispatch(0, input.Event{Kind: input.Activate}) }),
+		onWindow("windowDidResignKey:", func(w *Window) { w.dispatch(0, input.Event{Kind: input.Deactivate}) }),
+		onWindow("windowDidEnterFullScreen:", func(w *Window) { w.fullScreenIs(true) }),
+		onWindow("windowDidExitFullScreen:", func(w *Window) { w.fullScreenIs(false) }),
+		onWindow("windowDidFailToEnterFullScreen:", func(w *Window) { w.wantFull = false }),
+		{Name: "gessoPanel", Sig: objc.Void, Fn: func(objc.ID, *objc.Msg) { runPanels() }},
 		{Name: "gessoDrain", Sig: objc.Void, Fn: func(objc.ID, *objc.Msg) { drainPosted() }},
 		{Name: "gessoColor:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) { colorFromPanel(m.ID()) }},
 		{Name: "gessoAppearance:", Sig: objc.VoidID, Fn: func(objc.ID, *objc.Msg) {
@@ -464,6 +534,9 @@ func registerClasses() error {
 	})
 	if err != nil {
 		return fmt.Errorf("platform: register app delegate: %w", err)
+	}
+	if _, err := objc.NewClass("GessoApplication", class("NSApplication"), nil, applicationMethods()); err != nil {
+		return fmt.Errorf("platform: register application: %w", err)
 	}
 	methods := []objc.Method{
 		{Name: "wantsUpdateLayer", Sig: objc.Bool, Fn: yes},
@@ -487,8 +560,14 @@ func registerClasses() error {
 		onMouse("mouseUp:", input.MouseUp, input.ButtonLeft),
 		onMouse("rightMouseDown:", input.MouseDown, input.ButtonRight),
 		onMouse("rightMouseUp:", input.MouseUp, input.ButtonRight),
+		onMouse("otherMouseDown:", input.MouseDown, input.ButtonMiddle),
+		onMouse("otherMouseUp:", input.MouseUp, input.ButtonMiddle),
+		onMouse("otherMouseDragged:", input.MouseMove, input.ButtonMiddle),
+		onMouse("rightMouseDragged:", input.MouseMove, input.ButtonRight),
 		onMouse("mouseMoved:", input.MouseMove, input.ButtonLeft),
 		onMouse("mouseDragged:", input.MouseMove, input.ButtonLeft),
+		onView("keyUp:", func(w *Window, ev objc.ID) { w.dispatch(ev, keyUpEvent(ev)) }),
+		onView("flagsChanged:", func(w *Window, ev objc.ID) { w.dispatch(ev, modifierEvent(ev)) }),
 		onView("mouseExited:", func(w *Window, ev objc.ID) {
 			w.dispatch(ev, input.Event{Kind: input.MouseLeave})
 		}),

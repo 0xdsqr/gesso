@@ -3,7 +3,6 @@ package platform
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -14,18 +13,30 @@ const securityTool = "/usr/bin/security"
 
 const errItemNotFound = 44
 
+// maxSecurityLine is somewhat less than the longest command the tool reads.
+const maxSecurityLine = 4000
+
 // SecretSet stores secret in the login keychain under service and account,
 // replacing any secret already there, and checks that it reads back. The
 // secret is passed to the keychain on standard input, never on a command
-// line. service and account must not be empty or contain quotes,
+// line. It may be up to about 2,900 bytes, or SecretSet returns
+// [ErrSecretTooLong]; keep something longer in a file, encrypted with a key
+// that is a secret. service and account must not be empty or contain quotes,
 // backslashes or line breaks.
 func SecretSet(service, account string, secret []byte) error {
 	if err := checkSecretName(service, account); err != nil {
 		return err
 	}
-	enc := hex.EncodeToString([]byte(base64.StdEncoding.EncodeToString(secret)))
+	line := fmt.Sprintf("add-generic-password -U -s %q -a %q -w %s\n", service, account, base64.StdEncoding.EncodeToString(secret))
+	if len(secret) == 0 {
+		line = fmt.Sprintf("add-generic-password -U -s %q -a %q -X \"\"\n", service, account)
+	}
+	if len(line) > maxSecurityLine {
+		// The tool would cut it off and store what is left.
+		return ErrSecretTooLong
+	}
 	cmd := exec.Command(securityTool, "-i")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %q -a %q -X %s\n", service, account, enc))
+	cmd.Stdin = strings.NewReader(line)
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {

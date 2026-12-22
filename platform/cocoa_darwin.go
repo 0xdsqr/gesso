@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"strings"
+	"sync"
 	"unicode/utf8"
 	"unsafe"
 
@@ -23,6 +24,9 @@ const (
 	nsEventTypeLeftMouseDown     = 1
 	nsToolbarStyleUnified        = 3
 	nsTitlebarSeparatorNone      = 1
+
+	nsDeliverImmediately        = 4
+	nsBehaviorFullScreenPrimary = 1 << 7
 
 	nsStyleTitled         = 1 << 0
 	nsStyleClosable       = 1 << 1
@@ -58,6 +62,9 @@ var (
 	selectors = map[string]objc.SEL{}
 	classes   = map[string]objc.ID{}
 )
+
+// needFrameworks loads what the package needs from the system, once.
+var needFrameworks = sync.OnceValue(loadFrameworks)
 
 func loadFrameworks() error {
 	var srgbName objc.ID
@@ -146,7 +153,7 @@ func nsString(s string) objc.ID {
 		s = strings.ToValidUTF8(s, "\uFFFD")
 	}
 	ns := class("NSString").Send(sel("alloc")).Send(sel("initWithBytes:length:encoding:"),
-		unsafe.Pointer(unsafe.StringData(s)), len(s), nsUTF8StringEncoding)
+		objc.ToC(unsafe.Pointer(unsafe.StringData(s))), len(s), nsUTF8StringEncoding)
 	runtime.KeepAlive(s)
 	return ns.Send(sel("autorelease"))
 }
@@ -183,7 +190,7 @@ func cgImage(pix []byte, w, h, stride int) uintptr {
 }
 
 func cgImageWith(pix []byte, w, h, stride int, info uint32) uintptr {
-	data := cfDataCreate.Call(0, unsafe.Pointer(&pix[0]), len(pix))
+	data := cfDataCreate.Call(0, objc.ToC(unsafe.Pointer(&pix[0])), len(pix))
 	provider := cgDataProviderCreateWithCFData.Call(data)
 	cfRelease.Call(data)
 	img := cgImageCreate.Call(w, h, 8, 32, stride, srgb, info,

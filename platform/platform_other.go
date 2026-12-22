@@ -104,6 +104,12 @@ func (*Window) SetAppearance(bool, gfx.Color) {}
 // SystemDark returns true.
 func SystemDark() bool { return true }
 
+// SetFullScreen does nothing.
+func (*Window) SetFullScreen(bool) {}
+
+// FullScreen returns false.
+func (*Window) FullScreen() bool { return false }
+
 // Close does nothing.
 func (*Window) Close() {}
 

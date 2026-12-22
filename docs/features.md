@@ -6,10 +6,10 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Declarative layout.** Rows, columns and stacks with grow, padding, gaps, alignment, clipping and scroll views, rebuilt each frame from plain Go.
 - [x] **Software rendering.** Retina-aware canvas with rounded rectangles, strokes, paths (lines, quadratic and cubic curves, arcs), linear gradients, clipping and image blending.
 - [x] **Text.** The system font (SF on macOS) with a plain built-in font as fallback, a glyph cache, kerning, bold, and word or preformatted wrapping.
-- [x] **Input.** Mouse, scroll and keyboard with modifiers; hover and press tracking, clicks and double clicks, cursors, and window dragging.
+- [x] **Input.** Mouse, scroll and keyboard with modifiers, key releases, and key positions whatever the layout; hover and press tracking, clicks and double clicks, cursors, and window dragging.
 - [x] **Text fields.** Single and multi-line editing, word movement, clipboard, and masked entry for secrets.
 - [x] **Animation.** Eased values that ask for frames only while they move, so an idle window draws nothing.
-- [x] **macOS platform.** Windows with a tall title bar, menu commands, frames from the display link, light and dark appearance, clipboard, keychain and the app icon.
+- [x] **macOS platform.** Windows with a tall title bar, full screen, menu commands, frames from the display link, light and dark appearance, clipboard, keychain and the app icon.
 - [x] **Measured.** Benchmarks for every package, plus launch, idle and CPU measurements, all run through Nix.
 - [x] **Widgets.** Buttons, checkboxes, switches, sliders, segmented controls, selects, tabs, progress bars and text inputs, drawn from the theme.
 - [x] **Menus and overlays.** Popovers, menus with keyboard navigation, context menus, tooltips and modal dialogs, with soft shadows.

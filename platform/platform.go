@@ -97,6 +97,10 @@ type WindowOptions struct {
 	// Closed is called after the window closes.
 	Closed func()
 
+	// FullScreenChanged is called after the window has gone to or come back from
+	// a screen of its own, by [Window.SetFullScreen] or by the user.
+	FullScreenChanged func(on bool)
+
 	// TextInput reports whether a text field has focus, and where its caret is
 	// in window coordinates. While active, typing goes through the system's input
 	// methods, and their candidate window is placed at the caret.

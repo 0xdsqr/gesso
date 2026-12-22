@@ -1,6 +1,8 @@
 package platform
 
 import (
+	"slices"
+
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/internal/objc"
 )
@@ -25,7 +27,7 @@ func (w *Window) OpenFile(o OpenOptions, done func(paths []string)) {
 	p.Send(sel("setAllowsMultipleSelection:"), o.Multiple)
 	p.Send(sel("setCanCreateDirectories:"), o.Folders)
 	configurePanel(p, o.Title, o.Message, o.Prompt, o.Directory, o.Extensions)
-	w.sheet(p, func(ok bool) {
+	w.panel(p, func(ok bool) {
 		if !ok {
 			done(nil)
 			return
@@ -51,7 +53,7 @@ func (w *Window) SaveFile(o SaveOptions, done func(path string)) {
 		p.Send(sel("setNameFieldStringValue:"), nsString(o.Name))
 	}
 	configurePanel(p, o.Title, o.Message, o.Prompt, o.Directory, o.Extensions)
-	w.sheet(p, func(ok bool) {
+	w.panel(p, func(ok bool) {
 		if !ok {
 			done("")
 			return
@@ -97,27 +99,86 @@ func contentTypes(exts []string) objc.ID {
 	return arr
 }
 
-// sheet runs the panel p, which it releases afterwards, as a sheet on the
-// window or, if the window has closed, on its own, and calls done with
-// whether the user chose something.
-func (w *Window) sheet(p objc.ID, done func(ok bool)) {
-	var block *objc.Block
-	block = objc.NewBlock(func(m *objc.Msg) {
-		done(m.Int() == nsModalResponseOK)
+// sheet is a panel or alert shown on a window, waiting for its answer.
+type sheet struct {
+	panel  objc.ID // released when it is over
+	block  *objc.Block
+	answer func(result int)
+	over   bool
+}
+
+// finish passes on the answer, once.
+func (s *sheet) finish(result int) {
+	if !s.over {
+		s.over = true
+		s.answer(result)
+	}
+}
+
+// sheetNoAnswer is the result of a sheet that ended without a button.
+const sheetNoAnswer = 0
+
+// showSheet shows p, which it releases afterwards, as a sheet on the window and
+// calls answer with its result.
+func (w *Window) showSheet(p objc.ID, answer func(result int)) {
+	s := &sheet{panel: p, answer: answer}
+	s.block = objc.NewBlock(func(m *objc.Msg) {
+		w.sheets = slices.DeleteFunc(w.sheets, func(o *sheet) bool { return o == s })
+		s.finish(m.Int())
 		Post(func() {
-			block.Free()
+			s.block.Free()
 			p.Send(sel("release"))
 		})
 	})
-	if w.ns == 0 || !w.open {
-		block.Free()
-		Post(func() {
-			done(p.Int(sel("runModal")) == nsModalResponseOK)
-			p.Send(sel("release"))
-		})
+	w.sheets = append(w.sheets, s)
+	p.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, s.block)
+}
+
+// endSheets ends the sheets of a window that is closing without an answer.
+func (w *Window) endSheets() {
+	open := slices.Clone(w.sheets)
+	for range open {
+		if at := w.ns.Send(sel("attachedSheet")); at != 0 {
+			w.ns.Send(sel("endSheet:returnCode:"), at, sheetNoAnswer)
+		}
+	}
+	for _, s := range open {
+		// The system may leave out telling us, and may still do it later, so
+		// the block stays.
+		s.finish(sheetNoAnswer)
+	}
+	w.sheets = nil
+}
+
+// panel runs the open or save panel p, which it releases afterwards, as a
+// sheet on the window or, if the window has closed, on its own, and calls done
+// with whether the user chose something.
+func (w *Window) panel(p objc.ID, done func(ok bool)) {
+	if w.ns != 0 && w.open {
+		w.showSheet(p, func(result int) { done(result == nsModalResponseOK) })
 		return
 	}
-	p.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
+	panels = append(panels, func() {
+		done(p.Int(sel("runModal")) == nsModalResponseOK)
+		p.Send(sel("release"))
+	})
+	// Not with Post: functions posted while the panel is open would have to
+	// wait for it.
+	app.delegate.Send(sel("performSelector:withObject:afterDelay:"), sel("gessoPanel"), objc.ID(0), 0.0)
+}
+
+// panels are those waiting to run on their own.
+var panels []func()
+
+func runPanels() {
+	for len(panels) > 0 && !app.quitting {
+		run := panels[0]
+		panels = panels[1:]
+		run()
+	}
+	if app.quitting {
+		Quit() // asked for while a panel was open, that only closed the panel
+	}
 }
 
 // Alert shows an alert as a sheet on the window and calls done, if not nil,
@@ -143,17 +204,11 @@ func (w *Window) Alert(o AlertOptions, done func(button int)) {
 	for _, b := range buttons {
 		a.Send(sel("addButtonWithTitle:"), nsString(b))
 	}
-	var block *objc.Block
-	block = objc.NewBlock(func(m *objc.Msg) {
+	w.showSheet(a, func(result int) {
 		if done != nil {
-			done(alertButton(m.Int(), len(buttons)))
+			done(alertButton(result, len(buttons)))
 		}
-		Post(func() {
-			block.Free()
-			a.Send(sel("release"))
-		})
 	})
-	a.Send(sel("beginSheetModalForWindow:completionHandler:"), w.ns, block)
 }
 
 // alertButton returns the index of the button an alert's result names, or

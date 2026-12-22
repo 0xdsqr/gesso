@@ -57,10 +57,11 @@ func live() error {
 	}
 	// Mouse events go straight to the view: the window would swallow a click
 	// while another app is active.
+	mouseMods := uint(nsModShift)
 	mouse := func(method string, kind uint, x, y float64, clicks int) {
 		ev := class("NSEvent").Send(
 			sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
-			kind, objc.Point{X: x, Y: y}, uint(nsModShift), 0.0, w.ns.Int(sel("windowNumber")), objc.ID(0), 0, clicks, float32(1))
+			kind, objc.Point{X: x, Y: y}, mouseMods, 0.0, w.ns.Int(sel("windowNumber")), objc.ID(0), 0, clicks, float32(1))
 		w.view.Send(sel(method), ev)
 	}
 	key := func(code uint16, chars string, mods uint) {
@@ -69,6 +70,7 @@ func live() error {
 			uint(10), objc.Point{}, mods, 0.0, w.ns.Int(sel("windowNumber")), objc.ID(0), nsString(chars), nsString(chars), false, code)
 		w.ns.Send(sel("sendEvent:"), ev)
 	}
+	full := func(bool) {}
 	text := false
 	steps := func() {
 		v := w.view
@@ -82,7 +84,49 @@ func live() error {
 		key(126, "", 0)
 		check("arrow key", last(input.KeyDown).Key == input.KeyArrowUp)
 
+		mouseMods = nsModControl
+		mouse("mouseDown:", 1, 10, 10, 1)
+		check("press with Control", last(input.MouseDown).Button == input.ButtonRight)
+		mouseMods = 0
+		mouse("mouseUp:", 2, 10, 10, 1)
+		check("release after it", last(input.MouseUp).Button == input.ButtonRight)
+		mouse("mouseDown:", 1, 10, 10, 1)
+		check("plain press", last(input.MouseDown).Button == input.ButtonLeft)
+		mouse("mouseUp:", 2, 10, 10, 1)
+		mouse("rightMouseDragged:", 7, 40, 50, 1)
+		check("drag with the right button", last(input.MouseMove).Pos.X == 40)
+
+		// Through the application, which would keep the first to itself.
+		send := func(kind, mods uint, chars string, code uint16) {
+			ev := class("NSEvent").Send(
+				sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+				kind, objc.Point{}, mods, 0.0, w.ns.Int(sel("windowNumber")), objc.ID(0), nsString(chars), nsString(chars), false, code)
+			app.nsApp.Send(sel("sendEvent:"), ev)
+		}
+		if app.nsApp.Send(sel("keyWindow")) == w.ns {
+			send(nsEventTypeKeyUp, nsModCommand, "c", 8)
+			check("key let go with Command held", last(input.KeyUp).Key == 'c' && last(input.KeyUp).Code == input.CodeC)
+		} else {
+			fmt.Println("live: another app is in front, so key up with Command was not tested")
+		}
+		const flagsChanged = 12
+		send(flagsChanged, nsModShift|1<<2, "", 60)
+		e = last(input.ModifierKey)
+		check("right Shift pressed", e.Code == input.CodeRightShift && e.Down && e.Mods == input.Shift)
+		send(flagsChanged, 0, "", 60)
+		check("right Shift let go", last(input.ModifierKey).Code == input.CodeRightShift && !last(input.ModifierKey).Down)
+		check("window active", last(input.Activate).Kind == input.Activate)
+
 		text = true
+		// Return after an accent key: the text it finishes, then the command.
+		w.setMarked("´")
+		w.ime.key, w.ime.consumed, w.ime.command = keyDownEvent(w, 36, "\r"), false, false
+		w.insertText("´")
+		w.command()
+		w.command()
+		w.ime.key = 0
+		n := len(got)
+		check("Return after composing", got[n-2].Text == "´" && got[n-1].Key == input.KeyEnter && got[n-1].Text == "")
 		key(1, "s", 0)
 		check("key through the input method", last(input.KeyDown).Text == "s")
 		v.Send(sel("setMarkedText:selectedRange:replacementRange:"), nsString("か👋"), objc.Range{}, objc.Range{Location: nsNotFound})
@@ -101,6 +145,30 @@ func live() error {
 
 		statusItem(check)
 
+		finish := func() {
+			answers := []int{}
+			w.Alert(AlertOptions{Message: "Closing"}, func(b int) { answers = append(answers, b) })
+			w.Close()
+			check(fmt.Sprintf("answers of an alert whose window closed: %v", answers), slices.Equal(answers, []int{-1}))
+			check("closed", !w.IsOpen())
+			Quit()
+		}
+		if os.Getenv("GESSO_LIVE") == "full" { // takes over the screen for some seconds
+			after := finish
+			finish = func() {
+				w.SetFullScreen(true)
+				w.SetFullScreen(false)
+				w.SetFullScreen(true)
+				full = func(on bool) {
+					check("full screen", on && w.FullScreen())
+					w.SetFullScreen(false)
+					full = func(on bool) {
+						check("back from full screen", !on && !w.FullScreen())
+						after()
+					}
+				}
+			}
+		}
 		w.SetCursor(input.CursorText)
 		w.SetAppearance(true, gfx.Color{R: 20, G: 20, B: 24, A: 255})
 		w.Alert(AlertOptions{Message: "Testing", Buttons: []string{"Yes", "No"}}, func(b int) {
@@ -122,9 +190,7 @@ func live() error {
 				default:
 					fail("the display link drew no frame")
 				}
-				w.Close()
-				check("closed", !w.IsOpen())
-				Quit()
+				finish()
 			}
 			wait()
 		})
@@ -142,8 +208,9 @@ func live() error {
 					draws++
 					c.Clear(gfx.Color{R: 250, G: 250, B: 250, A: 255})
 				},
-				Event:     func(e input.Event) bool { got = append(got, e); return true },
-				TextInput: func() (bool, geom.Rect) { return text, geom.Rect{X: 10, Y: 10, W: 2, H: 18} },
+				Event:             func(e input.Event) bool { got = append(got, e); return true },
+				TextInput:         func() (bool, geom.Rect) { return text, geom.Rect{X: 10, Y: 10, W: 2, H: 18} },
+				FullScreenChanged: func(on bool) { Post(func() { full(on) }) },
 				FirstFrame: func() {
 					shown = true
 					Post(steps)
@@ -158,6 +225,13 @@ func live() error {
 	check("first frame", shown)
 	check("notifications", notified)
 	return failed
+}
+
+// keyDownEvent returns a press of a key in the window.
+func keyDownEvent(w *Window, code uint16, chars string) objc.ID {
+	return class("NSEvent").Send(
+		sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+		uint(10), objc.Point{}, uint(0), 0.0, w.ns.Int(sel("windowNumber")), objc.ID(0), nsString(chars), nsString(chars), false, code)
 }
 
 // statusItem adds an item to the menu bar, opens and uses its menu, and takes

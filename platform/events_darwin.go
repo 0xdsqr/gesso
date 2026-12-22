@@ -38,6 +38,18 @@ var namedKeys = map[uint16]input.Key{
 	116: input.KeyPageUp,
 	121: input.KeyPageDown,
 	49:  input.KeySpace,
+	122: input.KeyF1,
+	120: input.KeyF2,
+	99:  input.KeyF3,
+	118: input.KeyF4,
+	96:  input.KeyF5,
+	97:  input.KeyF6,
+	98:  input.KeyF7,
+	100: input.KeyF8,
+	101: input.KeyF9,
+	109: input.KeyF10,
+	103: input.KeyF11,
+	111: input.KeyF12,
 }
 
 func (w *Window) dispatch(native objc.ID, ev input.Event) bool {
@@ -179,6 +191,7 @@ func gestureEvent(view, ev objc.ID, kind input.Kind) input.Event {
 func keyEvent(ev objc.ID) input.Event {
 	e := input.Event{
 		Kind:   input.KeyDown,
+		Code:   keyCode(ev),
 		Mods:   modifiers(ev),
 		Repeat: ev.Bool(sel("isARepeat")),
 	}
@@ -193,10 +206,23 @@ func keyEvent(ev objc.ID) input.Event {
 		return e
 	}
 	r, _ := utf8.DecodeRuneInString(goString(ev.Send(sel("charactersIgnoringModifiers"))))
+	if r > 0x7E && e.Mods&input.Command != 0 {
+		// Keyboards for other scripts type Latin letters with Command, so
+		// that shortcuts work, but leave that out here.
+		if l, _ := utf8.DecodeRuneInString(goString(ev.Send(sel("characters")))); l > 0x20 && l < 0x7F {
+			r = l
+		}
+	}
 	if r == utf8.RuneError || r < 0x20 || (r >= 0xF700 && r <= 0xF8FF) {
-		return input.Event{}
+		return e // Key stays 0: only Code names it
 	}
 	e.Key = input.Key(unicode.ToLower(r))
+	return e
+}
+
+func keyUpEvent(ev objc.ID) input.Event {
+	e := keyEvent(ev)
+	e.Kind, e.Text, e.Repeat = input.KeyUp, "", false
 	return e
 }
 

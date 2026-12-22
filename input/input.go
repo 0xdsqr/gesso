@@ -47,6 +47,17 @@ const (
 	// DragEnd is a drag the window handed to the system finishing, whether
 	// it was dropped in another app, back on the window, or cancelled.
 	DragEnd
+	// KeyUp is a key being let go. Key and Code name it.
+	KeyUp
+	// ModifierKey is Shift, Control, Option, Command, Caps Lock or Fn being
+	// pressed or let go: Code says which, Down whether it was pressed, and
+	// Mods what is held now.
+	ModifierKey
+	// Activate is the window starting to receive keys.
+	Activate
+	// Deactivate is the window no longer receiving keys. Keys held at that
+	// moment are let go without a KeyUp for them.
+	Deactivate
 )
 
 // Phase is the stage of a continuous gesture or trackpad scroll.
@@ -111,6 +122,154 @@ const (
 	KeyPageUp
 	KeyPageDown
 	KeySpace
+	KeyF1
+	KeyF2
+	KeyF3
+	KeyF4
+	KeyF5
+	KeyF6
+	KeyF7
+	KeyF8
+	KeyF9
+	KeyF10
+	KeyF11
+	KeyF12
+)
+
+// Code is the place of a key on the keyboard, as numbered by the USB
+// standard's keyboard page. The key right of Tab is CodeQ on every keyboard,
+// also on a French one where it types an A.
+type Code uint16
+
+// Codes of the keys of a full keyboard.
+const (
+	CodeA Code = 0x04 + iota
+	CodeB
+	CodeC
+	CodeD
+	CodeE
+	CodeF
+	CodeG
+	CodeH
+	CodeI
+	CodeJ
+	CodeK
+	CodeL
+	CodeM
+	CodeN
+	CodeO
+	CodeP
+	CodeQ
+	CodeR
+	CodeS
+	CodeT
+	CodeU
+	CodeV
+	CodeW
+	CodeX
+	CodeY
+	CodeZ
+	Code1
+	Code2
+	Code3
+	Code4
+	Code5
+	Code6
+	Code7
+	Code8
+	Code9
+	Code0
+	CodeEnter
+	CodeEscape
+	CodeBackspace
+	CodeTab
+	CodeSpace
+	CodeMinus
+	CodeEqual
+	CodeLeftBracket
+	CodeRightBracket
+	CodeBackslash
+	CodeNonUSHash
+	CodeSemicolon
+	CodeQuote
+	CodeBackquote
+	CodeComma
+	CodePeriod
+	CodeSlash
+	CodeCapsLock
+	CodeF1
+	CodeF2
+	CodeF3
+	CodeF4
+	CodeF5
+	CodeF6
+	CodeF7
+	CodeF8
+	CodeF9
+	CodeF10
+	CodeF11
+	CodeF12
+	CodePrintScreen
+	CodeScrollLock
+	CodePause
+	CodeInsert
+	CodeHome
+	CodePageUp
+	CodeDelete
+	CodeEnd
+	CodePageDown
+	CodeArrowRight
+	CodeArrowLeft
+	CodeArrowDown
+	CodeArrowUp
+	CodeNumLock
+	CodeKeypadDivide
+	CodeKeypadMultiply
+	CodeKeypadMinus
+	CodeKeypadPlus
+	CodeKeypadEnter
+	CodeKeypad1
+	CodeKeypad2
+	CodeKeypad3
+	CodeKeypad4
+	CodeKeypad5
+	CodeKeypad6
+	CodeKeypad7
+	CodeKeypad8
+	CodeKeypad9
+	CodeKeypad0
+	CodeKeypadPeriod
+	CodeNonUSBackslash
+	CodeMenu
+	CodePower
+	CodeKeypadEqual
+	CodeF13
+	CodeF14
+	CodeF15
+	CodeF16
+	CodeF17
+	CodeF18
+	CodeF19
+	CodeF20
+)
+
+// Codes of the keys of Japanese keyboards, the modifier keys, and Fn, which
+// the USB standard leaves out and gets a number of its own here.
+const (
+	CodeKeypadComma  Code = 0x85
+	CodeRo           Code = 0x87
+	CodeYen          Code = 0x89
+	CodeKana         Code = 0x90
+	CodeEisu         Code = 0x91
+	CodeLeftControl  Code = 0xE0
+	CodeLeftShift    Code = 0xE1
+	CodeLeftOption   Code = 0xE2
+	CodeLeftCommand  Code = 0xE3
+	CodeRightControl Code = 0xE4
+	CodeRightShift   Code = 0xE5
+	CodeRightOption  Code = 0xE6
+	CodeRightCommand Code = 0xE7
+	CodeFn           Code = 0x100
 )
 
 // Event is one input event. Which fields are set depends on Kind.
@@ -135,8 +294,14 @@ type Event struct {
 	// rather than notched wheel lines.
 	Precise bool
 
-	// Key is the key pressed for KeyDown.
+	// Key is the key for KeyDown and KeyUp, or 0 for one that has no name here
+	// and types nothing.
 	Key Key
+	// Code is which key of the keyboard it is for KeyDown, KeyUp and
+	// ModifierKey, whatever the keyboard layout makes of it.
+	Code Code
+	// Down reports, for ModifierKey, that the key was pressed.
+	Down bool
 	// Mods are the modifier keys held.
 	Mods Modifiers
 	// Repeat reports that a KeyDown comes from the key being held down.

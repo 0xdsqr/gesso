@@ -232,7 +232,7 @@ func newCoreText(t *testing.T) *coreText {
 
 func nsString(s string) objc.ID {
 	b := append([]byte(s), 0)
-	id := objc.Class("NSString").Send(objc.Sel("stringWithUTF8String:"), unsafe.Pointer(&b[0]))
+	id := objc.Class("NSString").Send(objc.Sel("stringWithUTF8String:"), objc.ToC(unsafe.Pointer(&b[0])))
 	runtime.KeepAlive(b)
 	return id
 }
@@ -251,7 +251,7 @@ func (ct *coreText) count(font objc.ID) int { return int(ct.glyphCount.Call(font
 func (ct *coreText) advance(font objc.ID, g int) float64 {
 	const horizontal = 1
 	ct.glyphs[0] = uint16(g)
-	ct.advances.Call(font, horizontal, unsafe.Pointer(&ct.glyphs), unsafe.Pointer(&ct.sizes), 1)
+	ct.advances.Call(font, horizontal, objc.ToC(unsafe.Pointer(&ct.glyphs)), objc.ToC(unsafe.Pointer(&ct.sizes)), 1)
 	return ct.sizes[0].W
 }
 
@@ -281,7 +281,7 @@ func (ct *coreText) kern(font objc.ID, s string, a, b GlyphID) (float64, bool) {
 	if ct.runCount.Call(run) != 2 {
 		return 0, false
 	}
-	ct.runGlyphs.Call(run, objc.Range{}, unsafe.Pointer(&ct.glyphs))
-	ct.runPositions.Call(run, objc.Range{}, unsafe.Pointer(&ct.positions))
+	ct.runGlyphs.Call(run, objc.Range{}, objc.ToC(unsafe.Pointer(&ct.glyphs)))
+	ct.runPositions.Call(run, objc.Range{}, objc.ToC(unsafe.Pointer(&ct.positions)))
 	return ct.positions[1].X, ct.glyphs == [2]uint16{uint16(a), uint16(b)}
 }

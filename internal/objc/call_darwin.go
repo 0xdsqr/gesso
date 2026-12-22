@@ -2,6 +2,7 @@ package objc
 
 import (
 	"math"
+	"runtime"
 	"sync"
 	"unsafe"
 )
@@ -78,6 +79,24 @@ func (c *call) do() {
 
 func (c *call) free() { calls.Put(c) }
 
+// Ref is a pointer to Go memory, to pass to C.
+type Ref struct{ p unsafe.Pointer }
+
+// ToC returns p to pass to C, and makes sure that what it points to is on the
+// heap. On a stack, which can move while C is running, C would be left with
+// where it used to be. C must not keep the pointer after the call.
+func ToC(p unsafe.Pointer) Ref {
+	if escape.now { // which the compiler does not know never happens
+		escape.p = p
+	}
+	return Ref{p}
+}
+
+var escape struct {
+	now bool
+	p   unsafe.Pointer
+}
+
 // int passes an integer or pointer that is size bytes wide in C.
 func (c *call) int(v uintptr, size uintptr) {
 	if c.nr < intRegs {
@@ -135,8 +154,8 @@ func (c *call) arg(a any) {
 		c.int(uintptr(v), 8)
 	case uintptr:
 		c.int(v, 8)
-	case unsafe.Pointer:
-		c.int(uintptr(v), 8)
+	case Ref:
+		c.int(uintptr(v.p), 8)
 	case *Block:
 		c.int(uintptr(unsafe.Pointer(v)), 8)
 	case bool:
@@ -187,12 +206,13 @@ func (c *call) pair(a, b uintptr) {
 }
 
 // Call calls f with args and returns its result if that is an integer or a
-// pointer. Arguments may be integers, floats, bools, pointers, and the types
-// of this package.
+// pointer. Arguments may be integers, floats, bools, and the types of this package;
+// pass a pointer with [ToC].
 func (f Func) Call(args ...any) uintptr {
 	c := newCall(f)
 	c.args(args)
 	c.do()
+	runtime.KeepAlive(args)
 	r := c.r[0]
 	c.free()
 	return r

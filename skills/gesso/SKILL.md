@@ -69,6 +69,7 @@ Every frame comes from the same CPU renderer with or without a window, so you ca
 
 - Anything interactive needs `.Key("unique")`: clicks, hover, focus, drag, tooltips, scroll positions and `ui.State` all hang off keys. Keys must be unique among live nodes; build them from IDs (`"row:"+id`), not indexes, when items can move.
 - `.OnClick`, `.OnDoubleClick`, `.OnContextMenu(func(p geom.Point))`, `.OnPointer`, `.OnDrag`, `.OnKey`, `.Shortcut(key, mods, fn)`, `.Tooltip(s)`, `.Focusable()`.
+- To send the keyboard on, as to a remote screen or a game, `.Focusable().OnRawKey(fn)` gets `KeyDown`, `KeyUp`, `ModifierKey` and `Deactivate` before anything else does; `ev.Code` is the key's place on the keyboard, left and right modifiers apart.
 - `cx.Hovered(key)`, `cx.Pressed(key)`, `cx.Focused(key)`, `cx.FocusVisible(key)` style a node from its state. Only nodes with a handler can be hovered.
 - Drag and drop: `.Draggable(data)` and `.OnDrop(accept, drop)`; `.DragOutFiles(paths...)` / `.DragOutText(s)` let a node be dragged into other apps.
 - Animation: `v := cx.Animate(key, target, 150*time.Millisecond)` returns the eased value and asks for frames only while moving.
@@ -82,6 +83,7 @@ Overlays: `cx.Overlay(ui.Overlay{Anchor: key, Place: ui.BelowEnd, OnDismiss: clo
 ## The system
 
 - `w.OpenFile`, `w.SaveFile`, `w.Alert`, `w.PickColor` on the `*platform.Window` that `app.Options.Ready` gives you show native dialogs. They call back later on the main goroutine; change state there, then `w.Invalidate()`.
+- `w.SetFullScreen(on)`, `w.FullScreen()` and `platform.WindowOptions.FullScreenChanged` handle full screen.
 - `platform.NewStatusItem(platform.StatusItemOptions{Icon: canvas, Menu: func() []platform.MenuItem {...}})` adds a menu bar item. `Menu` runs each time it opens, so build it from state. For an app with no Dock icon, use `platform.Run` with `MenuBarOnly`.
 - `platform.Notify(platform.Notification{ID, Title, Body, Buttons}, done)` sends a notification; clicks arrive in `platform.Options.NotificationClicked`. It needs a signed `.app` bundle: under `go run`, `done` gets `platform.ErrNotBundled`.
 - `go run github.com/0xdsqr/gesso/cmd/bundle -name Chat -id com.example.chat -icon icon.svg ./cmd/chat` makes `Chat.app`, signed for this Mac. `-arch arm64,amd64` makes it universal; `-sign` and `-notarize` prepare it for other people (see `docs/packaging.md`).

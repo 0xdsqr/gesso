@@ -323,8 +323,13 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 			}
 		}
 		return true, true
-	case input.KeyDown, input.Compose:
-		return r.key(ev)
+	case input.KeyDown, input.Compose, input.KeyUp, input.ModifierKey, input.Deactivate:
+		if r.rawKey(ev) {
+			return true, true
+		}
+		if ev.Kind == input.KeyDown || ev.Kind == input.Compose {
+			return r.key(ev)
+		}
 	case input.Scroll:
 		n := r.scrollTarget(ev)
 		if n == nil {

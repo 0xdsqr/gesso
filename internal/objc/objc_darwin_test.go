@@ -167,7 +167,7 @@ func TestArguments(t *testing.T) {
 	if o.Send(Sel("same")) != o {
 		t.Error("self did not come back")
 	}
-	if got := o.Rect(Sel("rect:a:"), Range{11, 12}, unsafe.Pointer(nil)); got != (Rect{11, 12, 3, 4}) {
+	if got := o.Rect(Sel("rect:a:"), Range{11, 12}, ToC(nil)); got != (Rect{11, 12, 3, 4}) {
 		t.Errorf("rect result is %v", got)
 	}
 	if o.Uint(Sel("hash")) != 99 || uint(o.SendSuper(Class("NSObject"), Sel("hash"))) == 99 {
@@ -284,7 +284,7 @@ func TestCallbacksUnderLoad(t *testing.T) {
 		for i := range v {
 			v[i] = rand.Int64()
 		}
-		sort.Call(unsafe.Pointer(&v[0]), len(v), 8, cmp)
+		sort.Call(ToC(unsafe.Pointer(&v[0])), len(v), 8, cmp)
 		if !slices.IsSorted(v) {
 			t.Fatal("not sorted")
 		}
@@ -302,7 +302,7 @@ func TestNestedCallbacks(t *testing.T) {
 		if depth < 50 {
 			v := []int64{2, 1}
 			sink = v
-			sort.Call(unsafe.Pointer(&v[0]), 2, 8, cmp)
+			sort.Call(ToC(unsafe.Pointer(&v[0])), 2, 8, cmp)
 		}
 		depth--
 		m.r[0] = 0
@@ -310,7 +310,7 @@ func TestNestedCallbacks(t *testing.T) {
 	defer cmp.Free()
 	v := []int64{2, 1}
 	sink = v
-	sort.Call(unsafe.Pointer(&v[0]), 2, 8, cmp)
+	sort.Call(ToC(unsafe.Pointer(&v[0])), 2, 8, cmp)
 	if deepest != 50 {
 		t.Errorf("reached depth %d", deepest)
 	}
@@ -330,7 +330,7 @@ func TestPanicThroughC(t *testing.T) {
 			}()
 			v := []int64{2, 1}
 			sink = v
-			sort.Call(unsafe.Pointer(&v[0]), 2, 8, boom)
+			sort.Call(ToC(unsafe.Pointer(&v[0])), 2, 8, boom)
 		}()
 	}
 }
@@ -368,7 +368,7 @@ func TestSignalOnForeignThread(t *testing.T) {
 	defer signal.Stop(got)
 	th := new(uintptr)
 	sink = th
-	if r := create.Call(unsafe.Pointer(th), 0, uintptr(raise), int(syscall.SIGUSR1)); r != 0 {
+	if r := create.Call(ToC(unsafe.Pointer(th)), 0, uintptr(raise), int(syscall.SIGUSR1)); r != 0 {
 		t.Fatalf("pthread_create: %d", r)
 	}
 	join.Call(*th, 0)
@@ -456,7 +456,7 @@ func BenchmarkCallback(b *testing.B) {
 	sink = v
 	b.ReportAllocs()
 	for b.Loop() {
-		sort.Call(unsafe.Pointer(&v[0]), 2, 8, cmp)
+		sort.Call(ToC(unsafe.Pointer(&v[0])), 2, 8, cmp)
 	}
 }
 

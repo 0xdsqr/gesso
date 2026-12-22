@@ -5,6 +5,9 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/0xdsqr/gesso/input"
+	"github.com/0xdsqr/gesso/internal/objc"
 )
 
 // Only the name check is tested: the Secret functions run the real keychain.
@@ -133,5 +136,38 @@ func TestNotificationButton(t *testing.T) {
 		if got != want {
 			t.Errorf("notificationButton(%q) = %d, want %d", action, got, want)
 		}
+	}
+}
+
+func TestKeyEvents(t *testing.T) {
+	frameworks(t)
+	event := func(flags uint, characters, ignoring string, code uint16) objc.ID {
+		return class("NSEvent").Send(sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+			uint(10), objc.Point{}, flags, 0.0, 0, objc.ID(0), nsString(characters), nsString(ignoring), false, code)
+	}
+	for _, c := range []struct {
+		name string
+		ev   objc.ID
+		key  input.Key
+		code input.Code
+	}{
+		{"Command-C on a Russian keyboard", event(nsModCommand, "c", "с", 8), 'c', input.CodeC},
+		{"с on a Russian keyboard", event(0, "с", "с", 8), 'с', input.CodeC},
+		{"F5", event(0, "\uF708", "\uF708", 96), input.KeyF5, input.CodeF5},
+		{"F13", event(0, "\uF710", "\uF710", 105), 0, input.CodeF13},
+		{"keypad 7", event(0, "7", "7", 89), '7', input.CodeKeypad7},
+	} {
+		if e := keyEvent(c.ev); e.Kind != input.KeyDown || e.Key != c.key || e.Code != c.code {
+			t.Errorf("%s: kind %d, key %q, code %#x", c.name, e.Kind, rune(e.Key), e.Code)
+		}
+		if e := keyUpEvent(c.ev); e.Kind != input.KeyUp || e.Text != "" || e.Code != c.code {
+			t.Errorf("%s let go: %+v", c.name, e)
+		}
+	}
+}
+
+func TestSecretTooLong(t *testing.T) {
+	if err := SecretSet("gesso-test", "nobody", make([]byte, 4000)); err != ErrSecretTooLong {
+		t.Errorf("got %v", err)
 	}
 }

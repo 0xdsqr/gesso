@@ -44,7 +44,7 @@ func cString(s string) *byte {
 // callString calls fn with one string.
 func callString(fn Func, s string) uintptr {
 	p := cString(s)
-	r := fn.Call(unsafe.Pointer(p))
+	r := fn.Call(ToC(unsafe.Pointer(p)))
 	runtime.KeepAlive(p)
 	return r
 }
@@ -66,7 +66,7 @@ func Load(path string) (Lib, error) {
 	// dlerror's message belongs to the thread that failed.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	h := dlopen.Call(unsafe.Pointer(p), rtldNow|rtldGlobal)
+	h := dlopen.Call(ToC(unsafe.Pointer(p)), rtldNow|rtldGlobal)
 	if h == 0 {
 		return 0, fmt.Errorf("objc: load %s: %w", path, loadError())
 	}
@@ -79,7 +79,7 @@ func (l Lib) Symbol(name string) (Func, error) {
 	defer runtime.KeepAlive(p)
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	a := dlsym.Call(uintptr(l), unsafe.Pointer(p))
+	a := dlsym.Call(uintptr(l), ToC(unsafe.Pointer(p)))
 	if a == 0 {
 		return 0, fmt.Errorf("objc: find %s: %w", name, loadError())
 	}
@@ -122,6 +122,7 @@ func (id ID) send(s SEL, args []any) *call {
 	c.int(uintptr(s), 8)
 	c.args(args)
 	c.do()
+	runtime.KeepAlive(args)
 	return c
 }
 
@@ -196,6 +197,7 @@ func (id ID) Rect(s SEL, args ...any) Rect {
 	c.int(uintptr(s), 8)
 	c.args(args)
 	c.do()
+	runtime.KeepAlive(args)
 	r := c.rect()
 	c.free()
 	return r
@@ -210,6 +212,7 @@ func (id ID) SendSuper(super ID, s SEL, args ...any) ID {
 	c.int(uintptr(s), 8)
 	c.args(args)
 	c.do()
+	runtime.KeepAlive(args)
 	r := c.r[0]
 	c.free()
 	return ID(r)
@@ -257,7 +260,7 @@ func NewClass(name string, super ID, protocols []string, methods []Method) (ID, 
 		return 0, fmt.Errorf("objc: class %s: no superclass", name)
 	}
 	p := cString(name)
-	cls := ID(allocateClassPair.Call(super, unsafe.Pointer(p), 0))
+	cls := ID(allocateClassPair.Call(super, ToC(unsafe.Pointer(p)), 0))
 	runtime.KeepAlive(p)
 	if cls == 0 {
 		return 0, fmt.Errorf("objc: class %s: the name is taken", name)
@@ -272,7 +275,7 @@ func NewClass(name string, super ID, protocols []string, methods []Method) (ID, 
 		b := newBlock(string(m.Sig), func(msg *Msg) { m.Fn(msg.ID(), msg) })
 		imp := impOfBlock.Call(b)
 		types := cString(string(m.Sig))
-		ok := uint8(addMethod.Call(cls, Sel(m.Name), imp, unsafe.Pointer(types))) != 0
+		ok := uint8(addMethod.Call(cls, Sel(m.Name), imp, ToC(unsafe.Pointer(types)))) != 0
 		runtime.KeepAlive(types)
 		if !ok {
 			return 0, fmt.Errorf("objc: class %s: method %s defined twice", name, m.Name)

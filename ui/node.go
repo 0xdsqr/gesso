@@ -240,6 +240,7 @@ type nodeExt struct {
 	bitmap     *gfx.Bitmap
 	fit        Fit
 	onKey      func(input.Event) bool
+	onRawKey   func(input.Event) bool
 	shortcuts  []shortcut
 }
 
@@ -304,6 +305,15 @@ func (n *Node) Focusable() *Node { n.focus = true; return n }
 // focus. fn reports whether it handled the key; unhandled keys go on to the
 // node's ancestors.
 func (n *Node) OnKey(fn func(ev input.Event) bool) *Node { n.extra().onKey = fn; return n }
+
+// OnRawKey passes everything the keyboard does to fn while the node itself has
+// focus, ahead of any other use of it: [input.KeyDown], [input.KeyUp],
+// [input.ModifierKey], and [input.Deactivate] when the window loses the
+// keyboard and held keys should be taken as let go. It is for sending keys on,
+// as to a remote screen or a game; for typing and commands use [Node.OnKey] or
+// [Node.Shortcut]. fn reports whether it handled the event; what it does not
+// handle goes on as usual, so leave some way out, such as Tab or a shortcut.
+func (n *Node) OnRawKey(fn func(ev input.Event) bool) *Node { n.extra().onRawKey = fn; return n }
 
 // Shortcut calls run when k is pressed with exactly mods while the node or
 // one of its descendants has focus. Shortcuts on the root node also work when
