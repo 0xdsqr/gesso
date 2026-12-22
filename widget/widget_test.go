@@ -458,3 +458,43 @@ func TestToggleAnimationsDoNotShareKeys(t *testing.T) {
 		t.Error("a checkbox or switch fights an animation with its key")
 	}
 }
+
+func TestMenuStartsAtFirst(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		ran, open := "", false
+		a := newApp(func(cx *ui.Ctx) *ui.Node {
+			if open {
+				cx.Overlay(ui.Overlay{At: geom.Rect{X: 20, Y: 20}}, func() *ui.Node {
+					return Menu{StartFirst: first, Width: 200, Items: []MenuItem{
+						{Label: "Off", Disabled: true},
+						{Separator: true},
+						{Label: "A", Run: func() { ran += "a" }},
+						{Label: "B", Run: func() { ran += "b" }},
+					}}.Node(cx, "menu", func() { open = false })
+				})
+			}
+			return ui.Col()
+		})
+		open = true
+		a.r.Draw(a.c)
+		b := a.centre("menu:3")
+		open = false
+		a.r.Draw(a.c)
+		// The pointer rests where B will be, which only counts once it moves.
+		a.send(input.Event{Kind: input.MouseMove, Pos: b})
+		open = true
+		a.r.Draw(a.c)
+		a.r.Draw(a.c)
+		a.key(input.KeyEnter, 0, "")
+		if want := map[bool]string{false: "b", true: "a"}[first]; ran != want {
+			t.Errorf("StartFirst %v: Return ran %q, want %q", first, ran, want)
+		}
+		open = true
+		a.r.Draw(a.c)
+		a.send(input.Event{Kind: input.MouseMove, Pos: geom.Point{X: b.X + 1, Y: b.Y}})
+		a.key(input.KeyEnter, 0, "")
+		if ran[1:] != "b" {
+			t.Errorf("StartFirst %v: after moving the pointer Return ran %q", first, ran[1:])
+		}
+	}
+}

@@ -38,6 +38,10 @@ type Menu struct {
 	Items []MenuItem
 	// Width fixes the menu's width; zero sizes it to its items.
 	Width float32
+	// StartFirst makes the first item that can be chosen active as the menu
+	// opens, for a menu opened from the keyboard. Without it no item is active
+	// until the pointer or an arrow key picks one.
+	StartFirst bool
 }
 
 type menuState struct {
@@ -72,6 +76,13 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 	st := ui.State[menuState](cx, key)
 	if !st.opened {
 		st.opened, st.active = true, -1
+		if m.StartFirst {
+			// A pointer that happens to rest where the menu opens does not
+			// count until it moves.
+			st.active = m.step(-1, 1)
+			st.at, _ = cx.Pointer()
+			st.keyed = true
+		}
 		cx.Focus(key)
 	}
 	gutter := false
@@ -92,8 +103,8 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 	if m.Width > 0 {
 		panel.W(m.Width)
 	}
-	if p, over := cx.Pointer(); !over || p != st.at {
-		st.keyed = false
+	if p, over := cx.Pointer(); st.keyed && (!over || p != st.at) {
+		st.keyed, st.hover = false, "" // pick the item under it again
 	}
 	hovered := false
 	for i, it := range m.Items {
