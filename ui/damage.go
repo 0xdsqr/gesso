@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"math"
 	"unsafe"
 
@@ -27,6 +28,39 @@ type damage struct {
 	canvas    *gfx.Canvas
 	frame     uint64
 	rects     []geom.Rect
+
+	// streams are the bitmaps on screen, and what of them has been painted.
+	streams map[*gfx.Bitmap]stream
+	parts   []image.Rectangle
+	inside  []geom.Rect // changes within nodes that are otherwise the same
+}
+
+// stream is up to where a bitmap's changes were painted before this frame,
+// and up to where they will be after it.
+type stream struct{ from, to, frame uint64 }
+
+// changes notes where the bitmap n shows has changed since it was painted.
+func (d *damage) changes(n *Node, clip geom.Rect) {
+	b := n.ext.bitmap
+	s := d.streams[b]
+	if s.frame != d.frame {
+		s = stream{from: s.to, frame: d.frame}
+		d.parts, s.to = b.ChangedSince(s.from, d.parts[:0])
+		if d.streams == nil {
+			d.streams = map[*gfx.Bitmap]stream{}
+		}
+		d.streams[b] = s
+	} else { // the window shows it twice
+		d.parts, _ = b.ChangedSince(s.from, d.parts[:0])
+	}
+	w, h := b.Size()
+	box := n.frame.Inset(n.pad)
+	at := n.ext.fit.Rect(box, float32(w), float32(h))
+	for _, p := range d.parts {
+		if r := gfx.Covers(w, h, p, at, d.scale).Intersect(box).Intersect(clip); !r.Empty() {
+			d.inside = append(d.inside, r)
+		}
+	}
 }
 
 // Version tells partial repaint what a [Draw] node depends on: the node is
@@ -126,18 +160,21 @@ func (n *Node) fingerprint(frame uint64) uint64 {
 	return h
 }
 
-func (n *Node) record(out []mark, clip geom.Rect, frame uint64) []mark {
+func (n *Node) record(d *damage, out []mark, clip geom.Rect) []mark {
 	if n.reach.Intersect(clip).Empty() {
 		return out
 	}
 	if vis := n.visual().Inset(geom.All(-damageMargin)).Intersect(clip); !vis.Empty() {
-		out = append(out, mark{r: vis, h: n.fingerprint(frame)})
+		out = append(out, mark{r: vis, h: n.fingerprint(d.frame)})
+		if n.ext != nil && n.ext.bitmap != nil {
+			d.changes(n, clip)
+		}
 	}
 	if n.clip {
 		clip = clip.Intersect(n.frame)
 	}
 	for _, c := range n.children {
-		out = c.record(out, clip, frame)
+		out = c.record(d, out, clip)
 	}
 	return out
 }
@@ -167,21 +204,27 @@ func (r *Root) damaged(c *gfx.Canvas) []geom.Rect {
 	t := r.Theme()
 	out := d.cur[:0]
 	out = append(out, mark{r: window, h: MixColor(fnvOffset, r.background())})
-	out = r.tree.record(out, window, d.frame)
+	full := d.full || d.canvas != c || d.size != r.size || d.scale != c.Scale
+	d.full, d.canvas, d.size, d.scale = false, c, r.size, c.Scale
+	d.inside = d.inside[:0]
+	out = r.tree.record(d, out, window)
 	out = r.recordFocus(out, r.tree, window)
 	for _, l := range r.layers {
 		if l.modal {
 			out = append(out, mark{r: window, h: MixColor(Mix(fnvOffset, 1), t.Color.Scrim)})
 		}
-		out = l.node.record(out, window, d.frame)
+		out = l.node.record(d, out, window)
 		out = r.recordFocus(out, l.node, window)
 	}
 	if r.dnd.active {
 		out = append(out, mark{r: window, h: d.frame})
 	}
 	d.cur = out
-	full := d.full || d.canvas != c || d.size != r.size || d.scale != c.Scale
-	d.full, d.canvas, d.size, d.scale = false, c, r.size, c.Scale
+	for b, s := range d.streams {
+		if s.frame != d.frame {
+			delete(d.streams, b)
+		}
+	}
 	d.rects = d.rects[:0]
 	add := func(rc geom.Rect) {
 		if rc = snap(rc.Intersect(window), c.Scale); !rc.Empty() {
@@ -203,6 +246,9 @@ func (r *Root) damaged(c *gfx.Canvas) []geom.Rect {
 		}
 		for i := len(d.cur); i < len(d.prev); i++ {
 			add(d.prev[i].r)
+		}
+		for _, rc := range d.inside {
+			add(rc)
 		}
 	}
 	d.prev, d.cur = d.cur, d.prev

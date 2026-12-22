@@ -62,7 +62,7 @@ Every frame comes from the same CPU renderer with or without a window, so you ca
 - Size: `.W(px)`, `.H(px)`, `.Grow(f)`; unset sizes come from content. `.Gap`, `.Pad(geom.All(v))`, `geom.Sym(vertical, horizontal)`, `geom.Insets{Left: ...}`.
 - `.Align(ui.Center)` aligns children across the main axis. To centre along the main axis, surround with spacers: `ui.Row(ui.Spacer(), child, ui.Spacer())`. `.Center()` only centres the lines of a `Text` node.
 - A child that should shrink to its content but never overflow (a chat bubble): give it a tiny grow such as `.Grow(0.0001)` next to a `Spacer()`.
-- `.ScrollY()` scrolls a column; give it a key. `ui.List(count, rowHeight, row)` virtualizes: only visible rows are built, so 100,000 rows cost the same as 10.
+- `.ScrollY()` scrolls a column; give it a key and a height, or `.MaxH(px)` to fit its content up to a limit. `ui.List(count, rowHeight, row)` virtualizes: only visible rows are built, so 100,000 rows cost the same as 10.
 - `.Offset(dx, dy)` nudges a node visually without changing layout.
 
 ## Interaction
@@ -93,6 +93,8 @@ Use tokens from `cx.Theme()`, never literal colours, so light and dark both work
 ## Custom drawing
 
 `ui.Draw(func(c *gfx.Canvas, r geom.Rect) {...})` paints with `gfx` (paths, round rects, gradients, shadows, images). Always add `.Version(v)` with a value that changes when the drawing does (`ui.Mix`, `ui.MixFloat`, `ui.MixColor` build one); without it the node repaints every frame.
+
+For pictures that change many times a second (video, a remote screen), keep one `gfx.NewBitmap(w, h, gfx.OrderBGRA)` and show it with `ui.Bitmap(b, ui.Contain).Grow(1)`. Any goroutine may call `b.Set(rect, pixels, stride)` for the part that changed and then `platform.Post(w.Invalidate)`; only that part is scaled and repainted. `ui.Contain.Rect(frame, w, h)` says where in the node the picture is, for mapping the pointer to its pixels.
 
 ## Performance rules
 

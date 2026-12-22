@@ -165,6 +165,9 @@ Single core, 2x scale, into a 2400×1600 canvas. Throughput counts device pixels
 | Image blit, 192×192 premultiplied | `gfx` BlendImageIcon | 36,864 | 133 µs | 278 Mpx/s |
 | Photo scaled 2400×1600 to 1200×800 (cached) | `gfx` DrawImagePhoto | 960,000 | 121 µs | 7,960 Mpx/s |
 | Rounded avatar image, 96×96 | `gfx` DrawImageRounded | 9,216 | 10.2 µs | 904 Mpx/s |
+| Bitmap 5120×2880 halved to 2560×1440 | `gfx` BitmapHalveFull | 3,686,400 | 2.1 ms | 1,750 Mpx/s |
+| Bitmap 5120×2880 shrunk to 3000×1688 | `gfx` BitmapShrinkFull | 5,064,000 | 7.7 ms | 660 Mpx/s |
+| 160×40 change to that bitmap | `gfx` BitmapShrinkSmall | 2,350 | 20 µs | 118 Mpx/s |
 | Synthetic list frame (clear, panel, 13 rows of text) | `gfx` FrameList | 3,840,000 | 1.15 ms | 3,345 Mpx/s |
 
 Opaque fills run near memory bandwidth. Anything that blends is 10–40 times slower per pixel: translucent fills, shadows, image blits, and glyph masks. A modal scrim over the whole window alone takes 41% of a 120 Hz frame, which is most of why `DialogFrame` is the slowest full frame.

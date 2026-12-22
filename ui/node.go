@@ -237,6 +237,8 @@ type nodeExt struct {
 	version    uint64
 	versioned  bool
 	field      *TextField
+	bitmap     *gfx.Bitmap
+	fit        Fit
 	onKey      func(input.Event) bool
 	shortcuts  []shortcut
 }

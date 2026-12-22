@@ -18,6 +18,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Theming.** Light and dark tokens, spacing and type scales as one theme API.
 - [x] **Text editing.** Selection with mouse and keyboard, word and line selection, undo and redo, and multi-line text areas.
 - [x] **Images and icons.** PNG and JPEG with high-quality cached scaling, cover and contain fitting and rounded corners; SVG icons that take the text colour, with linear and radial gradients.
+- [x] **Streaming bitmaps.** Video and remote screens written in place, in RGBA or BGRA, where only the parts that changed are scaled and repainted, on every core for large frames and without allocating.
 - [x] **Node reuse.** Nodes, child lists and handlers come from two per-window arenas that alternate each frame, so a frame allocates only the closures the app creates.
 - [x] **Native dialogs.** File open and save panels with type filters, alerts and the colour picker, shown as sheets on the window.
 - [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling.
