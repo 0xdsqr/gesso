@@ -13,13 +13,29 @@ const ellipsis = "…"
 // clip. [Root.Draw] calls it; call it directly only to render a tree laid
 // out with [Node.Layout] yourself.
 func (n *Node) Paint(c *gfx.Canvas) {
-	vis := n.frame
-	if n.ext != nil && n.ext.shadow.A > 0 {
-		vis = vis.Inset(geom.All(-n.ext.shadowBlur - abs(n.ext.shadowY)))
-	}
-	if n.frame.Empty() || vis.Intersect(c.ClipRect()).Empty() {
+	clip := c.ClipRect()
+	if n.reach.Intersect(clip).Empty() {
 		return
 	}
+	if !n.visual().Inset(geom.All(-damageMargin)).Intersect(clip).Empty() {
+		n.paintSelf(c)
+	}
+	if n.clip {
+		c.PushClip(n.frame)
+	}
+	for _, ch := range n.children {
+		ch.Paint(c)
+	}
+	if n.clip {
+		c.PopClip()
+	}
+	if n.borderW > 0 && n.border.A > 0 {
+		c.StrokeRoundRect(n.frame, n.radius, n.borderW, n.border)
+	}
+}
+
+// paintSelf paints the node without its children and border.
+func (n *Node) paintSelf(c *gfx.Canvas) {
 	if n.ext != nil && n.ext.shadow.A > 0 {
 		f := n.frame
 		f.Y += n.ext.shadowY
@@ -42,18 +58,6 @@ func (n *Node) Paint(c *gfx.Canvas) {
 		n.paintText(c)
 	case n.face != nil && n.label != "":
 		n.paintLabel(c)
-	}
-	if n.clip {
-		c.PushClip(n.frame)
-	}
-	for _, ch := range n.children {
-		ch.Paint(c)
-	}
-	if n.clip {
-		c.PopClip()
-	}
-	if n.borderW > 0 && n.border.A > 0 {
-		c.StrokeRoundRect(n.frame, n.radius, n.borderW, n.border)
 	}
 }
 

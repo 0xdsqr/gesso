@@ -42,33 +42,35 @@ const (
 //
 // Nodes live for one frame; see the package documentation.
 type Node struct {
-	key      string
-	label    string
-	face     *text.Face
-	children []*Node
-	onClick  func()
-	ext      *nodeExt
-	draw     func(c *gfx.Canvas, r geom.Rect)
-	list     *listSpec
-	wrapped  []string
+	key       string
+	label     string
+	face      *text.Face
+	children  []*Node
+	scrollMax float64
+	onClick   func()
+	ext       *nodeExt
+	draw      func(c *gfx.Canvas, r geom.Rect)
+	list      *listSpec
+	wrapped   []string
 
 	pad    geom.Insets
 	frame  geom.Rect
+	reach  geom.Rect // what the node and all under it may paint
 	offset geom.Point
 	isize  geom.Size
 
-	width     float32
-	height    float32
-	grow      float32
-	gap       float32
-	radius    float32
-	borderW   float32
-	leading   float32
-	scrollMax float32
-	wrapW     float32
-	hForW     float32
-	hForH     float32
-	main      float32
+	width   float32
+	height  float32
+	maxH    float32
+	grow    float32
+	gap     float32
+	radius  float32
+	borderW float32
+	leading float32
+	wrapW   float32
+	hForW   float32
+	hForH   float32
+	main    float32
 
 	bg     gfx.Color
 	border gfx.Color
@@ -86,6 +88,8 @@ type Node struct {
 	focus  bool
 	sized  bool
 	hasH   bool
+	fixedW bool
+	fixedH bool
 }
 
 // Col returns a container that stacks children top to bottom. Nil children
@@ -154,11 +158,24 @@ func (n *Node) Leading(v float32) *Node { n.leading = v; return n }
 // across frames. Keys must be unique within a frame.
 func (n *Node) Key(k string) *Node { n.key = k; return n }
 
-// W fixes the node's width in points.
-func (n *Node) W(v float32) *Node { n.width = v; return n }
+// W fixes the node's width in points. Zero hides the node and what is in it.
+func (n *Node) W(v float32) *Node { n.width, n.fixedW = notNegative(v), true; return n }
 
-// H fixes the node's height in points.
-func (n *Node) H(v float32) *Node { n.height = v; return n }
+// H fixes the node's height in points. Zero hides the node and what is in it.
+func (n *Node) H(v float32) *Node { n.height, n.fixedH = notNegative(v), true; return n }
+
+// MaxH limits the node's height to v points. A scrolling node with a MaxH is
+// as tall as its content up to that height, and scrolls beyond it; in a column
+// too short for its children, such nodes are the ones that give up height.
+func (n *Node) MaxH(v float32) *Node { n.maxH = v; return n }
+
+// notNegative returns v, or 0 for a negative or undefined size.
+func notNegative(v float32) float32 {
+	if v > 0 {
+		return v
+	}
+	return 0
+}
 
 // Grow shares out free space along the parent's axis in proportion to f.
 // In a row, growing children are also the ones that shrink when space runs
@@ -299,8 +316,8 @@ func (n *Node) Shortcut(k input.Key, mods input.Modifiers, run func()) *Node {
 func (n *Node) Cursor(c input.Cursor) *Node { n.cursor = c; return n }
 
 // ScrollY makes the node a vertically scrolling column that clips its
-// children. It has no height of its own, so give it one with [Node.H] or
-// [Node.Grow]. The node needs a key to remember its scroll position, which is
+// children. It has no height of its own, so give it one with [Node.H],
+// [Node.MaxH] or [Node.Grow]. The node needs a key to remember its scroll position, which is
 // forgotten when the node is not laid out for a frame. Made [Node.Focusable],
 // it also scrolls with the arrow keys, Page Up, Page Down, Home and End while
 // it has focus.

@@ -18,6 +18,13 @@ type animEntry struct {
 // frames. A value not asked for during a frame is forgotten.
 func (cx *Ctx) Animate(key string, target float32, dur time.Duration) float32 {
 	r := cx.r
+	if target != target { // an undefined ratio, say: stay where the value is
+		if e := r.anims[key]; e != nil {
+			target = e.v.Target()
+		} else {
+			target = 0
+		}
+	}
 	if r.anims == nil {
 		r.anims = map[string]*animEntry{}
 	}

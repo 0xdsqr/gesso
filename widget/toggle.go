@@ -52,7 +52,7 @@ func (b Checkbox) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 		n.Add(ui.Label(b.Label, t.Type.Body, label))
 	}
 	if b.Disabled {
-		return n
+		return inert(n)
 	}
 	checked := b.Checked
 	return n.OnClick(func() { onChange(!checked) }).Focusable()
@@ -95,7 +95,7 @@ func (s Switch) Node(cx *ui.Ctx, key string, onChange func(bool)) *ui.Node {
 		n.Add(ui.Label(s.Label, t.Type.Body, label))
 	}
 	if s.Disabled {
-		return n
+		return inert(n)
 	}
 	value := s.On
 	return n.OnClick(func() { onChange(!value) }).Focusable()

@@ -43,7 +43,16 @@ func (r *Root) setFocus(key string, visible bool) bool {
 // keepFocus drops focus from a node that is no longer built, ending any
 // composition in its text field.
 func (r *Root) keepFocus() {
-	if r.focus == "" || r.find(r.focus) != nil {
+	if r.focus == "" {
+		return
+	}
+	if n := r.find(r.focus); n != nil {
+		if r.composing != nil && n.field() != r.composing {
+			// Another text field has taken the place of the one being
+			// composed in.
+			r.composing.unmark()
+			r.composing = nil
+		}
 		return
 	}
 	if r.composing != nil {
@@ -78,14 +87,21 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 		r.composing = r.path[len(r.path)-1].field()
 	}
 	if len(r.path) == 0 {
-		root := r.tree
-		for i := len(r.layers) - 1; i >= 0; i-- {
-			if !r.layers[i].passive {
-				root = r.layers[i].node
-				break
+		// Every layer down to the first that keeps keys from those below gets
+		// a turn, the topmost first.
+		at := len(r.layers) - 1
+		for at >= 0 && !r.layers[at].blocks() {
+			at--
+		}
+		if at < 0 {
+			r.path = append(r.path, r.tree)
+			at = 0
+		}
+		for ; at < len(r.layers); at++ {
+			if !r.layers[at].passive {
+				r.path = append(r.path, r.layers[at].node)
 			}
 		}
-		r.path = append(r.path, root)
 	}
 	for i := len(r.path) - 1; i >= 0; i-- {
 		e := r.path[i].ext
@@ -93,6 +109,7 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 			continue
 		}
 		if e.onKey != nil && e.onKey(ev) {
+			r.revealCaret = true
 			return true, true
 		}
 		for _, s := range e.shortcuts {
@@ -127,11 +144,11 @@ func (r *Root) key(ev input.Event) (handled, redraw bool) {
 // scrollKey scrolls a focused scrolling node by a line for the arrow keys, by
 // a page for Page Up and Page Down, and to either end for Home and End.
 func (r *Root) scrollKey(n *Node, k input.Key) bool {
-	line := float32(40)
+	line := 40.0
 	if n.list != nil {
-		line = n.list.rowH + n.gap
+		line = float64(n.list.rowH + n.gap)
 	}
-	page := max(n.frame.Inset(n.pad).H-line, line)
+	page := max(float64(n.frame.Inset(n.pad).H)-line, line)
 	off := r.scroll[n.key]
 	switch k {
 	case input.KeyArrowUp:

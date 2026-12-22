@@ -3,6 +3,7 @@ package ui
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -66,6 +67,7 @@ type TextField struct {
 	wrapW     float32
 	wrapRev   uint32
 	wrapFace  *text.Face
+	wrapMask  rune
 	lines     []span
 	lineBytes []span
 	lineH     float32
@@ -76,7 +78,16 @@ type TextField struct {
 	markAt    int
 	markLen   int
 	caret     geom.Rect
+	id        uint64 // tells fields apart for partial repaint
+
+	// A caret between two lines a long word is broken over is at the end of
+	// the first if it was sent there, which endAt, one more than its place,
+	// and endRev remember.
+	endAt  int
+	endRev uint32
 }
+
+var fieldIDs atomic.Uint64
 
 type span struct{ start, end int }
 
@@ -108,14 +119,16 @@ func (f *TextField) Text() string {
 // text in the field.
 func (f *TextField) Composing() bool { return f.markLen > 0 }
 
-func (f *TextField) compose(s string) {
+// compose shows s as text being composed, in place of what was before, and
+// reports whether that removed a selection.
+func (f *TextField) compose(s string) (changed bool) {
 	if s == "" && f.markLen == 0 {
-		return
+		return false
 	}
 	if f.markLen == 0 {
 		if lo, hi := f.Selection(); lo != hi {
 			f.coalesce = editNone
-			f.edit(editNone, lo, hi, nil)
+			changed = f.edit(editNone, lo, hi, nil)
 		}
 		f.markAt = f.cursor
 	} else {
@@ -127,6 +140,7 @@ func (f *TextField) compose(s string) {
 	f.cursor = f.markAt + len(r)
 	f.anchor = f.cursor
 	f.rev++
+	return changed
 }
 
 func (f *TextField) unmark() {
@@ -280,8 +294,7 @@ func (f *TextField) clean(s string) string {
 // redo. It reports whether the event was used and whether the text changed.
 func (f *TextField) Key(ev input.Event, cb Clipboard) (handled, changed bool) {
 	if ev.Kind == input.Compose {
-		f.compose(ev.Text)
-		return true, false
+		return true, f.compose(ev.Text)
 	}
 	if ev.Kind != input.KeyDown {
 		return false, false
@@ -401,6 +414,7 @@ func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoa
 		switch {
 		case cmd:
 			to = f.lineEnd(f.cursor)
+			f.endAt, f.endRev = to+1, f.rev
 		case opt:
 			to = f.wordRight(f.cursor)
 		case collapse:
@@ -438,6 +452,7 @@ func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoa
 		to = len(f.text)
 		if cmd {
 			to = f.lineEnd(f.cursor)
+			f.endAt, f.endRev = to+1, f.rev
 		}
 	}
 	f.cursor = to
@@ -455,7 +470,7 @@ func (f *TextField) sync() {
 	}
 	f.prepare(f.face, f.mask)
 	if f.wrapFace != nil {
-		f.wrap(f.wrapFace, f.wrapW)
+		f.wrap(f.wrapFace, f.mask, f.wrapW)
 	}
 }
 
@@ -561,18 +576,31 @@ func (f *TextField) line(i int) int {
 	return l
 }
 
+// caretLine returns the line a caret at i is on.
+func (f *TextField) caretLine(i int) int {
+	l := f.line(i)
+	if l > 0 && f.endAt == i+1 && f.endRev == f.rev && f.lines[l-1].end == i {
+		return l - 1
+	}
+	return l
+}
+
 func (f *TextField) lineStart(i int) int {
 	if !f.Multiline || len(f.lines) == 0 {
 		return 0
 	}
-	return f.lines[f.line(i)].start
+	return f.lines[f.caretLine(i)].start
 }
 
 func (f *TextField) lineEnd(i int) int {
 	if !f.Multiline || len(f.lines) == 0 {
 		return len(f.text)
 	}
-	return f.lineLast(f.line(i))
+	l := f.caretLine(i)
+	if end := f.lines[l].end; end > 0 && end < len(f.text) && f.text[end] != '\n' && f.text[end-1] != ' ' {
+		return end // inside a long word
+	}
+	return f.lineLast(l)
 }
 
 func (f *TextField) lineLast(l int) int {
@@ -590,7 +618,7 @@ func (f *TextField) vertical(from, dir int, goal float32, hasGoal bool) (int, fl
 		}
 		return len(f.text), 0
 	}
-	l := f.line(from)
+	l := f.caretLine(from)
 	if !hasGoal {
 		goal = f.carets[from] - f.carets[f.lines[l].start]
 	}
@@ -716,8 +744,12 @@ func (f *TextField) prepare(face *text.Face, mask rune) {
 }
 
 func (f *TextField) version(st TextFieldStyle, placeholder string, focused bool) uint64 {
-	h := Mix(uint64(f.rev), uint64(f.cursor)<<32|uint64(f.anchor))
+	if f.id == 0 {
+		f.id = fieldIDs.Add(1)
+	}
+	h := Mix(Mix(f.id, uint64(f.rev)), uint64(f.cursor)<<32|uint64(f.anchor))
 	h = Mix(h, uint64(f.markAt)<<32|uint64(f.markLen))
+	h = Mix(h, uint64(f.endAt)<<32|uint64(f.endRev))
 	h = Mix(h, uint64(uintptrOf(st.Face))|uint64(st.Mask)<<48)
 	if focused {
 		h = Mix(h, 1)
@@ -774,22 +806,28 @@ func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *N
 	}).H(m.LineHeight).Cursor(input.CursorText).Version(ver).textInput(f)
 }
 
-func (f *TextField) wrap(face *text.Face, width float32) {
-	f.prepare(face, 0)
-	if f.wrapRev == f.rev && f.wrapFace == face && f.wrapW == width && f.lines != nil {
+func (f *TextField) wrap(face *text.Face, mask rune, width float32) {
+	f.prepare(face, mask)
+	if f.wrapRev == f.rev && f.wrapFace == face && f.wrapMask == mask && f.wrapW == width && f.lines != nil {
 		return
 	}
-	f.wrapRev, f.wrapFace, f.wrapW = f.rev, face, width
+	f.wrapRev, f.wrapFace, f.wrapMask, f.wrapW = f.rev, face, mask, width
 	f.lines = wrapArea(f.text, f.carets, width, f.lines[:0])
 	f.lineBytes = f.lineBytes[:0]
+	size := func(r rune) int {
+		if mask != 0 {
+			r = mask
+		}
+		return utf8.RuneLen(r)
+	}
 	r, b := 0, 0
 	for _, sp := range f.lines {
 		for ; r < sp.start; r++ {
-			b += utf8.RuneLen(f.text[r])
+			b += size(f.text[r])
 		}
 		bs := b
 		for ; r < sp.end; r++ {
-			b += utf8.RuneLen(f.text[r])
+			b += size(f.text[r])
 		}
 		f.lineBytes = append(f.lineBytes, span{bs, b})
 	}
@@ -841,14 +879,14 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 	ver := MixFloat(Mix(f.version(st, placeholder, focused), uint64(minLines)), lineHeight)
 	node := Draw(func(c *gfx.Canvas, r geom.Rect) {
 		f.rect = r
-		f.wrap(st.Face, r.W)
+		f.wrap(st.Face, st.Mask, r.W)
 		m := st.Face.Metrics()
 		off := (lineHeight - m.LineHeight) / 2
 		if len(f.text) == 0 {
 			st.Face.Draw(c, placeholder, geom.Point{X: r.X, Y: r.Y + off + m.Ascent}, st.Placeholder)
 		}
 		lo, hi := f.Selection()
-		caret := f.line(f.cursor)
+		caret := f.caretLine(f.cursor)
 		clip := c.ClipRect()
 		for i, sp := range f.lines {
 			y := r.Y + float32(i)*lineHeight
@@ -883,7 +921,7 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 		}
 	}).Cursor(input.CursorText).Version(ver).textInput(f)
 	height := func(w float32) float32 {
-		f.wrap(st.Face, w)
+		f.wrap(st.Face, st.Mask, w)
 		return float32(max(len(f.lines), minLines)) * lineHeight
 	}
 	if width > 0 {
@@ -898,15 +936,36 @@ func (n *Node) textInput(f *TextField) *Node {
 }
 
 func (n *Node) field() *TextField {
-	if n.ext != nil && n.ext.field != nil {
+	if n = n.fieldNode(); n != nil {
 		return n.ext.field
 	}
+	return nil
+}
+
+// fieldNode returns the first node under n that draws a text field, or nil.
+func (n *Node) fieldNode() *Node {
+	if n.ext != nil && n.ext.field != nil {
+		return n
+	}
 	for _, c := range n.children {
-		if f := c.field(); f != nil {
+		if f := c.fieldNode(); f != nil {
 			return f
 		}
 	}
 	return nil
+}
+
+// caretIn returns where the caret is in a field drawn at r, as far as is known
+// before drawing it.
+func (f *TextField) caretIn(r geom.Rect) geom.Rect {
+	if !f.Multiline || f.lineH <= 0 {
+		return r
+	}
+	f.sync()
+	if len(f.lines) == 0 {
+		return r
+	}
+	return geom.Rect{X: r.X, Y: r.Y + float32(f.caretLine(f.cursor))*f.lineH, W: r.W, H: f.lineH}
 }
 
 // TextInput reports whether a text field has focus, and where its caret is.

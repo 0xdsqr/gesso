@@ -133,7 +133,7 @@ func (r *Root) placeLayer(q overlayReq) {
 	if q.o.MatchWidth {
 		w = max(w, anchor.W)
 	}
-	if n.width > 0 {
+	if n.fixedW {
 		w = n.width
 	}
 	win := geom.Rect{W: r.size.W, H: r.size.H}
@@ -249,11 +249,17 @@ func (r *Root) hit(p geom.Point) *Node {
 	return t.hit(p)
 }
 
+// dismissTop dismisses the topmost layer that can be, unless a modal that
+// cannot is above it, and reports whether there was one.
 func (r *Root) dismissTop() bool {
 	for i := len(r.layers) - 1; i >= 0; i-- {
-		if l := r.layers[i]; !l.passive && l.dismiss != nil {
+		l := r.layers[i]
+		if !l.passive && l.dismiss != nil {
 			l.dismiss()
 			return true
+		}
+		if l.blocks() {
+			return false // a modal that must be answered
 		}
 	}
 	return false

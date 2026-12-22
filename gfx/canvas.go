@@ -72,14 +72,17 @@ func (c *Canvas) Image() *image.RGBA {
 // to whole pixels, until the matching [Canvas.PopClip]. A rect with a NaN
 // clips everything away.
 func (c *Canvas) PushClip(r geom.Rect) {
+	// An edge within a hair of a pixel's is on it. The same edge worked out
+	// two ways may otherwise land in two pixels.
+	const hair = 1.0 / 256
 	c.clips = append(c.clips, c.clip)
 	p := c.toPx(r)
-	x0 := pxClamp(math.Floor(float64(p.X)), c.clip.x0, c.clip.x1)
-	y0 := pxClamp(math.Floor(float64(p.Y)), c.clip.y0, c.clip.y1)
+	x0 := pxClamp(math.Floor(float64(p.X)+hair), c.clip.x0, c.clip.x1)
+	y0 := pxClamp(math.Floor(float64(p.Y)+hair), c.clip.y0, c.clip.y1)
 	c.clip = pxRect{
 		x0, y0,
-		pxClamp(math.Ceil(float64(p.X)+float64(p.W)), x0, c.clip.x1),
-		pxClamp(math.Ceil(float64(p.Y)+float64(p.H)), y0, c.clip.y1),
+		pxClamp(math.Ceil(float64(p.X)+float64(p.W)-hair), x0, c.clip.x1),
+		pxClamp(math.Ceil(float64(p.Y)+float64(p.H)-hair), y0, c.clip.y1),
 	}
 }
 

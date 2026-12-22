@@ -127,11 +127,12 @@ func (n *Node) fingerprint(frame uint64) uint64 {
 }
 
 func (n *Node) record(out []mark, clip geom.Rect, frame uint64) []mark {
-	vis := n.visual()
-	if n.frame.Empty() || vis.Intersect(clip).Empty() {
+	if n.reach.Intersect(clip).Empty() {
 		return out
 	}
-	out = append(out, mark{r: vis.Inset(geom.All(-damageMargin)).Intersect(clip), h: n.fingerprint(frame)})
+	if vis := n.visual().Inset(geom.All(-damageMargin)).Intersect(clip); !vis.Empty() {
+		out = append(out, mark{r: vis, h: n.fingerprint(frame)})
+	}
 	if n.clip {
 		clip = clip.Intersect(n.frame)
 	}

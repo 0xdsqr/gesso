@@ -17,7 +17,7 @@ type listSpec struct {
 // List returns a vertically scrolling list of count rows, each rowHeight
 // points tall. Only the rows in view are built, by calling row with their
 // index, so a list costs the same whatever its length. It has no height of
-// its own, so give it one with [Node.H] or [Node.Grow]. The list needs a key,
+// its own, so give it one with [Node.H], [Node.MaxH] or [Node.Grow]. The list needs a key,
 // and forgets its scroll position when not shown for a frame. Like
 // [Node.ScrollY], a focusable list scrolls from the keyboard, a row at a time
 // with the arrow keys.
@@ -33,21 +33,27 @@ func List(count int, rowHeight float32, row func(i int) *Node) *Node {
 	return n
 }
 
+// content returns the height of all the rows with gap between them.
+func (l *listSpec) content(gap float32) float64 {
+	if l.count == 0 {
+		return 0
+	}
+	return float64(l.count)*float64(l.rowH+gap) - float64(gap)
+}
+
 func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 	l := n.list
 	inner := r.Inset(n.pad)
-	step := l.rowH + n.gap
-	content := float32(l.count)*step - n.gap
-	if l.count == 0 {
-		content = 0
-	}
-	n.scrollMax = max(content-inner.H, 0)
-	off := float32(0)
+	// Offsets are float64: a float32 cannot tell points apart in a list of a
+	// million rows.
+	step, height := float64(l.rowH+n.gap), float64(inner.H)
+	n.scrollMax = max(l.content(n.gap)-height, 0)
+	off := 0.0
 	if offsets != nil {
 		off = offsets[n.key]
 		if i := l.reveal - 1; i >= 0 && i < l.count {
-			top := float32(i) * step
-			off = min(max(off, top+l.rowH-inner.H), top)
+			top := float64(i) * step
+			off = min(max(off, top+float64(l.rowH)-height), top)
 		}
 		off = min(max(off, 0), n.scrollMax)
 		offsets[n.key] = off
@@ -55,8 +61,8 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 			building.scrolled = append(building.scrolled, n.key)
 		}
 	}
-	first := max(int(math.Floor(float64(off/step))), 0)
-	last := min(int(math.Ceil(float64((off+inner.H)/step))), l.count)
+	first := max(int(math.Floor(off/step)), 0)
+	last := min(int(math.Ceil((off+height)/step)), l.count)
 	l.first = first
 	n.children = n.children[:0]
 	for i := first; i < last; i++ {
@@ -66,7 +72,7 @@ func (n *Node) placeList(r geom.Rect, offsets scrollOffsets) {
 		}
 		n.Add(c)
 		c.forget()
-		c.place(geom.Rect{X: inner.X, Y: inner.Y - off + float32(i)*step, W: inner.W, H: l.rowH}, offsets)
+		c.place(geom.Rect{X: inner.X, Y: inner.Y + float32(float64(i)*step-off), W: inner.W, H: l.rowH}, offsets)
 	}
 }
 

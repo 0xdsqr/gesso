@@ -3,7 +3,6 @@ package ui
 import (
 	"time"
 
-	"github.com/0xdsqr/gesso/anim"
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
@@ -46,16 +45,19 @@ type Root struct {
 	animGen   uint32
 	animating bool
 
-	reqs     []overlayReq
-	layers   []layer
-	open     map[string]bool
-	tipWaker string
-	states   map[string]*stateEntry
-	glides   map[string]*anim.Value
-	dnd      dragState
-	dmg      damage
-	bg       gfx.Color
-	hasBg    bool
+	reqs        []overlayReq
+	layers      []layer
+	open        map[string]bool
+	tipWaker    string
+	states      map[string]*stateEntry
+	glides      map[string]*glide
+	under       []*Node // the scrolling nodes under the pointer
+	scrolling   string  // the node a trackpad scroll moves
+	revealCaret bool    // after a key was typed
+	dnd         dragState
+	dmg         damage
+	bg          gfx.Color
+	hasBg       bool
 }
 
 // Ctx is passed to the view function. It answers questions about the
@@ -107,7 +109,13 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	r.animGen++
 	r.animating = false
 	r.glide()
+	focus := r.focus
 	r.build()
+	if r.focus != focus {
+		// A menu or dialog that opened took the focus, after the tree was
+		// built with it still elsewhere.
+		r.build()
+	}
 
 	if r.hasPointer {
 		if n := r.hit(r.pointer); keyOf(n) != r.hover {
@@ -122,6 +130,12 @@ func (r *Root) Draw(c *gfx.Canvas) {
 			r.build()
 		}
 		r.reveal = ""
+	}
+	if r.revealCaret {
+		if r.caretIntoView() {
+			r.build()
+		}
+		r.revealCaret = false
 	}
 	r.revealRow = ""
 	r.pruneScroll()
@@ -152,22 +166,54 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	}
 }
 
+// Pointer returns where the pointer is, and whether it is over the window.
+func (cx *Ctx) Pointer() (geom.Point, bool) { return cx.r.pointer, cx.r.hasPointer }
+
+// Reveal scrolls the nearest scrolling ancestor of the node with key so the
+// node is in view, on the next frame.
+func (cx *Ctx) Reveal(key string) { cx.r.Reveal(key) }
+
 // Reveal scrolls the nearest scrolling ancestor of the node with key so the
 // node is in view, on the next frame.
 func (r *Root) Reveal(key string) { r.reveal = key }
 
 func (r *Root) revealNow(key string) bool {
-	n, sc := findInScroll(r.tree, key, nil)
-	if n == nil || sc == nil {
+	var n, sc *Node
+	for i := len(r.layers) - 1; i >= 0 && n == nil; i-- {
+		n, sc = findInScroll(r.layers[i].node, key, nil)
+	}
+	if n == nil {
+		n, sc = findInScroll(r.tree, key, nil)
+	}
+	return n != nil && sc != nil && r.scrollTo(sc, n.frame)
+}
+
+// caretIntoView scrolls the focused text field's caret into view and reports
+// whether anything moved.
+func (r *Root) caretIntoView() bool {
+	if r.focusPath(); len(r.path) == 0 {
 		return false
 	}
+	var sc *Node
+	for _, n := range r.path {
+		if n.scroll && n.key != "" {
+			sc = n
+		}
+	}
+	n := r.path[len(r.path)-1].fieldNode()
+	return sc != nil && n != nil && r.scrollTo(sc, n.ext.field.caretIn(n.frame))
+}
+
+// scrollTo scrolls sc just enough to show what is at f, and reports whether it
+// had to.
+func (r *Root) scrollTo(sc *Node, f geom.Rect) bool {
 	view := sc.frame.Inset(sc.pad)
 	off := r.scroll[sc.key]
 	switch {
-	case n.frame.Y < view.Y:
-		off -= view.Y - n.frame.Y
-	case n.frame.MaxY() > view.MaxY():
-		off += n.frame.MaxY() - view.MaxY()
+	case f.Y < view.Y:
+		off -= float64(view.Y - f.Y)
+	case f.MaxY() > view.MaxY():
+		off += float64(f.MaxY() - view.MaxY())
 	default:
 		return false
 	}
@@ -177,11 +223,11 @@ func (r *Root) revealNow(key string) bool {
 }
 
 func findInScroll(n *Node, key string, sc *Node) (*Node, *Node) {
-	if n.scroll && n.key != "" {
-		sc = n
-	}
 	if n.key == key {
 		return n, sc
+	}
+	if n.scroll && n.key != "" {
+		sc = n
 	}
 	for _, c := range n.children {
 		if f, s := findInScroll(c, key, sc); f != nil {
@@ -254,7 +300,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 				hit.ext.onDrag(ev.Pos, hit.frame)
 			}
 		}
-		return r.press != "" || changed, r.press != "" || changed
+		return r.press != "", r.press != "" || changed
 	case input.MouseUp:
 		if ev.Button != input.ButtonLeft || r.press == "" {
 			return false, false
@@ -280,7 +326,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	case input.KeyDown, input.Compose:
 		return r.key(ev)
 	case input.Scroll:
-		n := r.top(ev.Pos).scrollAt(ev.Pos)
+		n := r.scrollTarget(ev)
 		if n == nil {
 			return false, false
 		}
@@ -309,12 +355,12 @@ func (r *Root) Tree() *Node { return r.tree }
 
 // ScrollOffset returns how far the scrolling node with key is scrolled, in
 // points from the top.
-func (r *Root) ScrollOffset(key string) float32 { return r.scroll[key] }
+func (r *Root) ScrollOffset(key string) float32 { return float32(r.scroll[key]) }
 
 // SetScrollOffset scrolls the node with key to off points from the top. The
 // offset is clamped to the content at the next layout.
 func (r *Root) SetScrollOffset(key string, off float32) {
-	r.scroll[key] = off
+	r.scroll[key] = float64(off)
 	delete(r.glides, key)
 }
 
@@ -377,19 +423,21 @@ func (n *Node) dragAt(p geom.Point) bool {
 	return false
 }
 
-func (n *Node) scrollAt(p geom.Point) *Node {
+// scrollsAt appends the scrolling nodes under p to out, the innermost first.
+func (n *Node) scrollsAt(p geom.Point, out []*Node) []*Node {
 	if !n.frame.Contains(p) {
-		return nil
+		return out
 	}
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if s := n.children[i].scrollAt(p); s != nil {
-			return s
+		if s := n.children[i].scrollsAt(p, out); len(s) > len(out) {
+			out = s
+			break
 		}
 	}
 	if n.scroll && n.key != "" && n.scrollMax > 0 {
-		return n
+		out = append(out, n)
 	}
-	return nil
+	return out
 }
 
 func (n *Node) gesture(ev input.Event) bool {

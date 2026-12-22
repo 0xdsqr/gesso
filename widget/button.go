@@ -39,6 +39,12 @@ type Button struct {
 	Disabled bool
 }
 
+// inert makes a control take clicks without doing anything, so that they do
+// not reach something clickable it is in, and keeps the arrow over it.
+func inert(n *ui.Node) *ui.Node {
+	return n.OnClick(func() {}).Cursor(input.CursorDefault)
+}
+
 // Node returns the button, calling onClick when it is clicked or activated
 // from the keyboard.
 func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
@@ -83,7 +89,7 @@ func (b Button) Node(cx *ui.Ctx, key string, onClick func()) *ui.Node {
 		n.Border(1, border)
 	}
 	if b.Disabled {
-		return n.Cursor(input.CursorDefault)
+		return inert(n)
 	}
 	return n.OnClick(onClick).Focusable()
 }

@@ -43,6 +43,8 @@ func (s Segmented) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 		}
 		if !s.Disabled && i != s.Selected {
 			seg.OnClick(func() { onChange(i) })
+		} else {
+			inert(seg)
 		}
 		n.Add(seg)
 	}

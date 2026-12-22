@@ -43,6 +43,8 @@ type menuState struct {
 	opened bool
 	active int
 	hover  string
+	at     geom.Point // where the pointer was when an arrow key was last used
+	keyed  bool
 }
 
 func (m Menu) usable(i int) bool {
@@ -82,9 +84,14 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 			it.Run()
 		}
 	}
-	list := ui.Col().Key(key).Pad(geom.All(5)).Gap(1).Bg(c.Raised).Radius(t.Radius.L).Border(1, c.Border).Shadow(c.Shadow, 16, 4)
+	// The items scroll when there are more than the window has room for.
+	list := ui.Col().Key(key + ":items").Gap(1).ScrollY().MaxH(cx.Size().H)
+	panel := ui.Col(list).Key(key).Pad(geom.All(5)).Bg(c.Raised).Radius(t.Radius.L).Border(1, c.Border).Shadow(c.Shadow, 16, 4)
 	if m.Width > 0 {
-		list.W(m.Width)
+		panel.W(m.Width)
+	}
+	if p, over := cx.Pointer(); !over || p != st.at {
+		st.keyed = false
 	}
 	hovered := false
 	for i, it := range m.Items {
@@ -96,7 +103,12 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 		if cx.Hovered(k) {
 			hovered = true
 			if st.hover != k {
-				st.hover, st.active = k, i
+				st.hover = k
+				// An item that an arrow key scrolled under a resting pointer
+				// does not become the active one.
+				if !st.keyed {
+					st.active = i
+				}
 			}
 		}
 		fg, sub, bg := c.Text, c.TextSubtle, gfx.Color{}
@@ -137,18 +149,25 @@ func (m Menu) Node(cx *ui.Ctx, key string, close func()) *ui.Node {
 		// active again after the arrow keys moved on.
 		st.hover = ""
 	}
-	return list.OnKey(func(ev input.Event) bool {
+	step := func(from, dir int) {
+		st.active = m.step(from, dir)
+		st.at, _ = cx.Pointer()
+		st.keyed = true
+		cx.Reveal(key + ":" + strconv.Itoa(st.active))
+	}
+	return panel.OnKey(func(ev input.Event) bool {
 		if ev.Mods&^input.Shift != 0 {
 			return false
 		}
 		switch ev.Key {
 		case input.KeyArrowDown:
-			st.active = m.step(st.active, 1)
+			step(st.active, 1)
 		case input.KeyArrowUp:
 			if st.active < 0 {
-				st.active = len(m.Items)
+				step(len(m.Items), -1)
+			} else {
+				step(st.active, -1)
 			}
-			st.active = m.step(st.active, -1)
 		case input.KeyEnter, input.KeySpace:
 			if m.usable(st.active) {
 				run(st.active)
@@ -201,7 +220,7 @@ func (s Select) Node(cx *ui.Ctx, key string, onChange func(int)) *ui.Node {
 		n.W(s.Width)
 	}
 	if s.Disabled {
-		return n.Cursor(input.CursorDefault)
+		return inert(n)
 	}
 	toggle := func() { cx.SetOpen(key, !open) }
 	if open {
@@ -255,18 +274,24 @@ func (d Dialog) Show(cx *ui.Ctx, key string, onDismiss func()) {
 		if w <= 0 {
 			w = 420
 		}
-		n := ui.Col().Key(key).W(w).Gap(t.Space.M).Pad(geom.All(t.Space.XL)).Bg(c.Raised).Radius(t.Radius.L+2).Border(1, c.Border).Shadow(c.Shadow, 28, 10)
+		// The message and body scroll when the window is too short for them,
+		// between a title and actions that stay. The margin keeps the focus
+		// rings of what is in them from being cut off.
+		const margin = 4
+		pad := t.Space.XL - margin
+		n := ui.Col().Key(key).W(w).Gap(t.Space.M-margin).Pad(geom.All(pad)).Bg(c.Raised).Radius(t.Radius.L+2).Border(1, c.Border).Shadow(c.Shadow, 28, 10)
 		if d.Title != "" {
-			n.Add(ui.Label(d.Title, t.Type.Title, c.Text))
+			n.Add(ui.Label(d.Title, t.Type.Title, c.Text).Pad(geom.Insets{Top: margin, Left: margin, Right: margin}))
 		}
-		if d.Message != "" {
-			n.Add(ui.Text(d.Message, t.Type.Body, c.TextMuted).Leading(t.Type.Leading))
-		}
-		if d.Body != nil {
-			n.Add(d.Body)
+		if d.Message != "" || d.Body != nil {
+			content := ui.Col().Key(key + ":content").Gap(t.Space.M).Pad(geom.All(margin)).ScrollY().MaxH(cx.Size().H)
+			if d.Message != "" {
+				content.Add(ui.Text(d.Message, t.Type.Body, c.TextMuted).Leading(t.Type.Leading))
+			}
+			n.Add(content.Add(d.Body))
 		}
 		if len(d.Actions) > 0 {
-			row := ui.Row(ui.Spacer()).Gap(t.Space.S).Align(ui.Center).Pad(geom.Insets{Top: t.Space.S})
+			row := ui.Row(ui.Spacer()).Gap(t.Space.S).Align(ui.Center).Pad(geom.Insets{Top: t.Space.S, Left: margin, Right: margin, Bottom: margin})
 			row.Add(d.Actions...)
 			n.Add(row)
 		}

@@ -55,7 +55,7 @@ func (s Slider) Node(cx *ui.Ctx, key string, onChange func(float32)) *ui.Node {
 		cv.StrokeRoundRect(k, knob/2, 1, ring)
 	}).Key(key).W(200).H(t.Size.ControlSmall).Radius(knob / 2).Version(ui.MixFloat(colors(0, rail, fill, ring, c.Shadow), frac))
 	if s.Disabled {
-		return n
+		return inert(n)
 	}
 	// With a Step the slider stops at multiples of Step from Min, and at Max
 	// even when Step does not divide the range.

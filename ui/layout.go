@@ -17,7 +17,7 @@ func (n *Node) forget() {
 	}
 }
 
-type scrollOffsets map[string]float32
+type scrollOffsets map[string]float64
 
 func (n *Node) intrinsic() geom.Size {
 	if !n.sized {
@@ -30,6 +30,7 @@ func (n *Node) measure() geom.Size {
 	var s geom.Size
 	switch {
 	case n.list != nil:
+		s.H = float32(n.list.content(n.gap)) + n.pad.Vertical()
 	case n.face != nil && n.wrap:
 		for _, l := range n.lines(-1) {
 			s.W = max(s.W, n.face.Measure(l))
@@ -61,13 +62,16 @@ func (n *Node) measure() geom.Size {
 		s.W += n.pad.Horizontal()
 		s.H += n.pad.Vertical()
 	}
-	if n.scroll {
+	if n.scroll && n.maxH <= 0 {
 		s.H = 0
 	}
-	if n.width > 0 {
+	if n.maxH > 0 {
+		s.H = min(s.H, n.maxH)
+	}
+	if n.fixedW {
 		s.W = n.width
 	}
-	if n.height > 0 {
+	if n.fixedH {
 		s.H = n.height
 	}
 	return s
@@ -78,16 +82,21 @@ func (n *Node) heightFor(w float32) float32 {
 		return n.hForH
 	}
 	h := n.measureHeight(w)
+	if n.maxH > 0 && !n.fixedH {
+		h = min(h, n.maxH)
+	}
 	n.hasH, n.hForW, n.hForH = true, w, h
 	return h
 }
 
 func (n *Node) measureHeight(w float32) float32 {
 	switch {
-	case n.height > 0:
+	case n.fixedH:
 		return n.height
-	case n.scroll:
+	case n.scroll && n.maxH <= 0:
 		return 0
+	case n.list != nil:
+		return float32(n.list.content(n.gap)) + n.pad.Vertical()
 	case n.ext != nil && n.ext.heightFor != nil:
 		return n.ext.heightFor(max(w-n.pad.Horizontal(), 0)) + n.pad.Vertical()
 	case n.face != nil && n.wrap:
@@ -103,7 +112,7 @@ func (n *Node) measureHeight(w float32) float32 {
 	case Layered:
 		for _, c := range n.children {
 			cw := inner
-			if c.width > 0 {
+			if c.fixedW {
 				cw = c.width
 			}
 			h = max(h, c.heightFor(cw))
@@ -124,7 +133,7 @@ func (n *Node) measureHeight(w float32) float32 {
 
 func (n *Node) colChildWidth(c *Node, inner float32) float32 {
 	switch {
-	case c.width > 0:
+	case c.fixedW:
 		return c.width
 	case n.align == Stretch:
 		return inner
@@ -157,10 +166,25 @@ func (n *Node) rowWidths(inner float32) {
 	}
 }
 
+// place puts the node in r, moved by its offset, and its children inside it.
 func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 	r.X += n.offset.X
 	r.Y += n.offset.Y
 	n.frame = r
+	n.arrange(r, offsets)
+	n.reach = geom.Rect{}
+	if r.Empty() {
+		return // nothing in a node without a size is shown
+	}
+	n.reach = n.visual().Inset(geom.All(-damageMargin))
+	if !n.clip {
+		for _, c := range n.children {
+			n.reach = union(n.reach, c.reach)
+		}
+	}
+}
+
+func (n *Node) arrange(r geom.Rect, offsets scrollOffsets) {
 	n.scrollMax = 0
 	if n.list != nil {
 		n.placeList(r, offsets)
@@ -188,7 +212,10 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 		}
 		used += n.gap * float32(len(n.children)-1)
 		if n.scroll {
-			n.scrollMax = max(used-inner.H, 0)
+			n.scrollMax = float64(max(used-inner.H, 0))
+		}
+		if used > inner.H && !n.scroll {
+			n.shrink(used - inner.H)
 		}
 		if free := max(inner.H-used, 0); grow > 0 {
 			for _, c := range n.children {
@@ -201,7 +228,7 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 	if n.scroll && offsets != nil {
 		off := min(max(offsets[n.key], 0), n.scrollMax)
 		offsets[n.key] = off
-		pos = -off
+		pos = -float32(off)
 		if building != nil {
 			building.scrolled = append(building.scrolled, n.key)
 		}
@@ -212,10 +239,10 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 		var cr float32
 		fixed := false
 		if n.axis == Vertical {
-			fixed = c.width > 0
+			fixed = c.fixedW
 			cr = n.colChildWidth(c, availCross)
 		} else {
-			fixed = c.height > 0
+			fixed = c.fixedH
 			cr = c.heightFor(m)
 		}
 		off := float32(0)
@@ -238,12 +265,32 @@ func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 	}
 }
 
+// shrink takes over points of height from the column's scrolling children that
+// have a [Node.MaxH], in proportion to their heights.
+func (n *Node) shrink(over float32) {
+	var give float32
+	for _, c := range n.children {
+		if c.scroll && c.maxH > 0 {
+			give += c.main
+		}
+	}
+	if give <= 0 {
+		return
+	}
+	keep := max(1-over/give, 0)
+	for _, c := range n.children {
+		if c.scroll && c.maxH > 0 {
+			c.main *= keep
+		}
+	}
+}
+
 func (n *Node) alignIn(inner geom.Rect, c *Node) geom.Rect {
 	r := inner
-	if c.width > 0 {
+	if c.fixedW {
 		r.W = c.width
 	}
-	if c.height > 0 {
+	if c.fixedH {
 		r.H = c.height
 	}
 	switch n.align {

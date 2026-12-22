@@ -28,7 +28,7 @@ func Image(img *gfx.Image, fit Fit) *Node {
 		return n
 	}
 	w, h := img.Size()
-	n.width, n.height = float32(w), float32(h)
+	n.W(float32(w)).H(float32(h))
 	n.draw = func(c *gfx.Canvas, r geom.Rect) {
 		box := r.Inset(n.pad)
 		switch fit {
@@ -56,7 +56,7 @@ func contain(box geom.Rect, w, h float32) geom.Rect {
 // currentColor shapes.
 func Icon(ic *svg.Icon, size float32, col gfx.Color) *Node {
 	n := newNode()
-	n.width, n.height = size, size
+	n.W(size).H(size)
 	if ic == nil {
 		return n
 	}
