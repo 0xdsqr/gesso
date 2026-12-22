@@ -28,7 +28,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Font fallback.** Characters missing from the UI font come from system fonts for Chinese, Japanese, Korean, Arabic, Hebrew, Thai, Indic scripts and symbols, loaded only when first needed.
 - [x] **Colour emoji.** Apple Color Emoji bitmaps at the nearest size, with skin tones, flags, keycaps, joined sequences and emoji presentation selectors.
 - [x] **Text shaping.** Arabic, Hebrew, Thai and the main Indic scripts shaped as their fonts say, with ligatures, combining marks and mixed left-to-right and right-to-left text, in fields as well as labels, and emoji families and couples. Shaped words match CoreText's. Text that runs from right to left is not aligned to the right by itself, and Khmer, Myanmar, Malayalam and Sinhala get no reordering of their own yet.
-- [ ] **Accessibility.** VoiceOver support through the macOS accessibility APIs.
+- [x] **Accessibility.** VoiceOver and other assistive technology see every widget with its name, value and state, and can press, adjust, focus, scroll to and type into it, including rows of a virtual list that are out of view. It costs nothing until something asks, and `GESSO_ACCESS` prints what is seen. Checked through the system's accessibility API; not yet tried by someone who uses VoiceOver.
 - [x] **Drag out.** Drag files and text from the app into other apps.
 - [ ] **Menu bar and notifications.** Status bar items and system notifications.
 - [x] **App packaging.** Build an `.app` with its icon and signature in plain Go, on any system or from Nix. Signing with a certificate and notarizing go through Apple's tools and have not been tried with a real certificate yet. See [packaging](packaging.md).
