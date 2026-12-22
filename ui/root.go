@@ -333,11 +333,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 			return r.key(ev)
 		}
 	case input.Scroll:
-		n := r.scrollTarget(ev)
-		if n == nil {
-			return false, false
-		}
-		return true, r.scrollBy(n, ev)
+		return r.scrollEvent(ev)
 	case input.Magnify, input.Rotate, input.Swipe, input.SmartMagnify:
 		h := r.top(ev.Pos).gesture(ev)
 		return h, h
@@ -432,7 +428,8 @@ func (n *Node) dragAt(p geom.Point) bool {
 	return false
 }
 
-// scrollsAt appends the scrolling nodes under p to out, the innermost first.
+// scrollsAt appends the nodes under p that scroll, or have a handler for it, to
+// out, the innermost first.
 func (n *Node) scrollsAt(p geom.Point, out []*Node) []*Node {
 	if !n.frame.Contains(p) {
 		return out
@@ -443,7 +440,7 @@ func (n *Node) scrollsAt(p geom.Point, out []*Node) []*Node {
 			break
 		}
 	}
-	if n.scroll && n.key != "" && n.scrollMax > 0 {
+	if n.key != "" && (n.scrolls() || n.handlesScroll()) {
 		out = append(out, n)
 	}
 	return out

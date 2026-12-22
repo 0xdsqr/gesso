@@ -21,7 +21,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Streaming bitmaps.** Video and remote screens written in place, in RGBA or BGRA, where only the parts that changed are scaled and repainted, on every core for large frames and without allocating.
 - [x] **Node reuse.** Nodes, child lists and handlers come from two per-window arenas that alternate each frame, so a frame allocates only the closures the app creates.
 - [x] **Native dialogs.** File open and save panels with type filters, alerts and the colour picker, shown as sheets on the window.
-- [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling.
+- [x] **Trackpad and scrolling.** Pinch, rotate, swipe and smart zoom gestures, scroll phases and momentum, and smoothly animated mouse-wheel scrolling. A node can also take scrolling itself with `OnScroll`.
 - [x] **Drag and drop.** Drag nodes within a window with a floating preview and hover feedback, and accept files and text dropped from other apps.
 - [x] **Partial repaint.** Each frame fingerprints what it paints and repaints only the regions that changed, and a window that changed nothing skips presenting. Custom drawings opt in with `Version`; without one they repaint every frame.
 - [x] **Input methods.** Japanese, Chinese and other composed input, accent keys and the emoji picker through macOS input methods, with composing text underlined in place and the candidate window at the caret.

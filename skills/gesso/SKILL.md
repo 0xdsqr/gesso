@@ -71,6 +71,7 @@ Every frame comes from the same CPU renderer with or without a window, so you ca
 - Anything interactive needs `.Key("unique")`: clicks, hover, focus, drag, tooltips, scroll positions and `ui.State` all hang off keys. Keys must be unique among live nodes; build them from IDs (`"row:"+id`), not indexes, when items can move.
 - `.OnClick`, `.OnDoubleClick`, `.OnContextMenu(func(p geom.Point))`, `.OnPointer`, `.OnDrag`, `.OnKey`, `.Shortcut(key, mods, fn)`, `.Tooltip(s)`, `.Focusable()`.
 - To send the keyboard on, as to a remote screen or a game, `.Focusable().OnRawKey(fn)` gets `KeyDown`, `KeyUp`, `ModifierKey` and `Deactivate` before anything else does; `ev.Code` is the key's place on the keyboard, left and right modifiers apart.
+- A node that scrolls its own content, such as a terminal, takes the wheel and trackpad with `.OnScroll(fn)`; what `fn` returns false for goes on to the `ScrollY` around it.
 - `cx.Hovered(key)`, `cx.Pressed(key)`, `cx.Focused(key)`, `cx.FocusVisible(key)` style a node from its state. Only nodes with a handler can be hovered.
 - Drag and drop: `.Draggable(data)` and `.OnDrop(accept, drop)`; `.DragOutFiles(paths...)` / `.DragOutText(s)` let a node be dragged into other apps.
 - Animation: `v := cx.Animate(key, target, 150*time.Millisecond)` returns the eased value and asks for frames only while moving.

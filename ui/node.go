@@ -227,6 +227,7 @@ type nodeExt struct {
 	onPointer  func(ev input.Event, frame geom.Rect)
 	heightFor  func(w float32) float32
 	onGesture  func(ev input.Event) bool
+	onScroll   func(ev input.Event, frame geom.Rect) bool
 	dragData   any
 	draggable  bool
 	outPaths   []string
@@ -299,6 +300,19 @@ func (n *Node) HeightFor(fn func(w float32) float32) *Node {
 // the node to fn, which reports whether it handled them.
 func (n *Node) OnGesture(fn func(ev input.Event) bool) *Node {
 	n.extra().onGesture = fn
+	return n
+}
+
+// OnScroll passes wheel and trackpad scrolling over the node to fn, with the
+// node's frame, for a node that scrolls its content itself, such as a terminal
+// or a map. fn reports whether it used the event. What it does not use goes on
+// to the next node around it that scrolls or has a handler, and something
+// inside the node that can still scroll comes before it. A trackpad scroll that
+// fn has used stays with the node, momentum included, until fn turns part of it
+// down or the next one starts, even if the pointer leaves the node. The node
+// needs a key.
+func (n *Node) OnScroll(fn func(ev input.Event, frame geom.Rect) bool) *Node {
+	n.extra().onScroll = fn
 	return n
 }
 

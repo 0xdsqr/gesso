@@ -51,35 +51,57 @@ func (r *Root) canScroll(n *Node, dy float32) bool {
 	return dy > 0 && off > 0 || dy < 0 && off < n.scrollMax
 }
 
-// scrollTarget returns the node a scroll event moves: the innermost under the
-// pointer that can still move that way, or failing that the innermost. A
-// trackpad scroll and its momentum stay with the node they started on.
-func (r *Root) scrollTarget(ev input.Event) *Node {
+func (n *Node) scrolls() bool { return n.scroll && n.scrollMax > 0 }
+
+func (n *Node) handlesScroll() bool { return n.ext != nil && n.ext.onScroll != nil }
+
+// scrollEvent gives a scroll to the innermost node under the pointer that has a
+// use for it: one whose handler takes it, or that can still move that way. If
+// there is none it goes to the innermost that scrolls. A trackpad scroll and
+// its momentum stay with the node they started on.
+func (r *Root) scrollEvent(ev input.Event) (handled, redraw bool) {
 	top := r.top(ev.Pos)
 	if ev.Phase == input.PhaseBegan && !ev.Momentum {
 		r.scrolling = ""
 	}
+	var declined *Node
 	if r.scrolling != "" && (ev.Phase != input.PhaseNone || ev.Momentum) {
-		if n := top.Find(r.scrolling); n != nil && n.scroll {
-			return n
+		if n := top.Find(r.scrolling); n != nil {
+			if n.handlesScroll() {
+				if n.ext.onScroll(ev, n.frame) {
+					return true, true
+				}
+				declined = n
+			} else if n.scroll {
+				return true, r.scrollBy(n, ev)
+			}
 		}
 	}
 	r.under = top.scrollsAt(ev.Pos, r.under[:0])
-	if len(r.under) == 0 {
-		return nil
-	}
-	if ev.Delta.Y == 0 {
-		return r.under[0]
-	}
-	n := r.under[0]
-	for _, s := range r.under {
-		if r.canScroll(s, ev.Delta.Y) {
-			n = s
+	var first *Node
+	for _, n := range r.under {
+		if n.handlesScroll() && n != declined && (first == nil || ev.Delta.Y != 0) && n.ext.onScroll(ev, n.frame) {
+			r.scrolling = n.key
+			return true, true
+		}
+		if !n.scrolls() {
+			continue
+		}
+		if first == nil {
+			first = n
+		}
+		if r.canScroll(n, ev.Delta.Y) {
+			first = n
 			break
 		}
 	}
-	r.scrolling = n.key
-	return n
+	if first == nil {
+		return false, false
+	}
+	if ev.Delta.Y != 0 {
+		r.scrolling = first.key
+	}
+	return true, r.scrollBy(first, ev)
 }
 
 // pruneScroll forgets the offsets of scrolling nodes the last build did not
