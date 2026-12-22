@@ -48,15 +48,31 @@ registers:
 	ADD	$32, RSP
 	RET
 
-// The function every block points to. Saves the registers a C function must
-// preserve, stores the arguments in a Msg, and has the runtime run
-// callBlock(msg) as Go.
+// The function every block points to.
+TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
+	MOVD	ZR, R16
+	JMP	entry<>(SB)
+
+// The C functions NewFunc hands out, slotSize bytes each.
+#define SLOT(n)	MOVD	$(n), R16; JMP	entry<>(SB);
+#define SLOTS4(n)	SLOT(n) SLOT(n+1) SLOT(n+2) SLOT(n+3)
+#define SLOTS16(n)	SLOTS4(n) SLOTS4(n+4) SLOTS4(n+8) SLOTS4(n+12)
+#define SLOTS64(n)	SLOTS16(n) SLOTS16(n+16) SLOTS16(n+32) SLOTS16(n+48)
+TEXT slotEntries<>(SB), NOSPLIT|NOFRAME, $0
+	SLOTS64(1)
+	SLOTS64(65)
+	SLOTS64(129)
+	SLOTS64(193)
+
+// Where C calls in, with R16 the slot of the function or 0 for a block. Saves
+// the registers a C function must preserve, stores the arguments in a Msg, and
+// has the runtime run enter(msg) as Go.
 //
 //	0    the arguments of runtime.cgocallback
 //	32   saved registers
 //	192  Msg
-TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
-	SUB	$352, RSP
+TEXT entry<>(SB), NOSPLIT|NOFRAME, $0
+	SUB	$368, RSP
 	STP	(R29, R30), 32(RSP)
 	STP	(R19, R20), 48(RSP)
 	STP	(R21, R22), 64(RSP)
@@ -77,9 +93,12 @@ TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
 	FSTPD	(F2, F3), 272(RSP)
 	FSTPD	(F4, F5), 288(RSP)
 	FSTPD	(F6, F7), 304(RSP)
-	STP	(ZR, ZR), 320(RSP)	// hidden, nr
+	STP	(R8, R16), 320(RSP)	// hidden, slot
+	ADD	$368, RSP, R0
+	STP	(R0, ZR), 336(RSP)	// stack, nr
+	STP	(ZR, ZR), 352(RSP)	// nf, off
 
-	MOVD	·callBlockFn(SB), R0
+	MOVD	·enterFn(SB), R0
 	MOVD	(R0), R0
 	MOVD	R0, 8(RSP)
 	ADD	$192, RSP, R1
@@ -101,7 +120,7 @@ TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
 	FLDPD	144(RSP), (F10, F11)
 	FLDPD	160(RSP), (F12, F13)
 	FLDPD	176(RSP), (F14, F15)
-	ADD	$352, RSP
+	ADD	$368, RSP
 	RET
 
 // Jumps to the imported functions, whose addresses Go code cannot take, and
@@ -193,3 +212,6 @@ GLOBL ·blockEntryPC(SB), NOPTR, $8
 
 DATA ·globalBlockClass+0(SB)/8, $gesso_NSConcreteGlobalBlock(SB)
 GLOBL ·globalBlockClass(SB), NOPTR, $8
+
+DATA ·slotEntriesPC+0(SB)/8, $slotEntries<>(SB)
+GLOBL ·slotEntriesPC(SB), NOPTR, $8

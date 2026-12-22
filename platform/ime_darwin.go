@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/0xdsqr/gesso/input"
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 const nsNotFound = uint(math.MaxInt64)

@@ -55,29 +55,74 @@ registers:
 	POPQ	BP
 	RET
 
-// The function every block points to. Saves the registers a C function must
-// preserve, stores the arguments in a Msg, and has the runtime run
-// callBlock(msg) as Go.
+// The function every block points to.
+TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
+	XORL	AX, AX
+	XORL	R10, R10
+	JMP	entry<>(SB)
+
+// The same for a block that returns a Rect: the first argument is the address
+// to write it to, and the block comes second.
+TEXT rectEntry<>(SB), NOSPLIT|NOFRAME, $0
+	XORL	AX, AX
+	MOVQ	DI, R10
+	MOVQ	SI, DI
+	MOVQ	DX, SI
+	MOVQ	CX, DX
+	MOVQ	R8, CX
+	MOVQ	R9, R8
+	JMP	entry<>(SB)
+
+// The C functions NewFunc hands out, slotSize bytes each. The return address
+// that a CALL leaves tells slotEntry which one it was.
+#define SLOTS4	CALL	slotEntry<>(SB); CALL	slotEntry<>(SB); CALL	slotEntry<>(SB); CALL	slotEntry<>(SB);
+#define SLOTS16	SLOTS4 SLOTS4 SLOTS4 SLOTS4
+#define SLOTS64	SLOTS16 SLOTS16 SLOTS16 SLOTS16
+TEXT slotEntries<>(SB), NOSPLIT|NOFRAME, $0
+	SLOTS64
+	SLOTS64
+	SLOTS64
+	SLOTS64
+
+TEXT slotEntry<>(SB), NOSPLIT|NOFRAME, $0
+	MOVQ	DX, R11
+	POPQ	AX
+	LEAQ	slotEntries<>(SB), R10
+	SUBQ	R10, AX
+	XORL	DX, DX
+	MOVL	$5, R10
+	DIVQ	R10	// 1 + the slot, since AX is where the next one starts
+	MOVQ	R11, DX
+	XORL	R10, R10
+	JMP	entry<>(SB)
+
+// Where C calls in, with AX the slot of the function or 0 for a block, and R10
+// where to write a large result or 0. Saves the registers a C function must
+// preserve, stores the arguments in a Msg, and has the runtime run enter(msg)
+// as Go.
 //
 //	0    the arguments of runtime.cgocallback
 //	32   Msg
-//	200  saved registers
-TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
+//	208  saved registers
+TEXT entry<>(SB), NOSPLIT|NOFRAME, $0
 	PUSHQ	BP
 	MOVQ	SP, BP
-	SUBQ	$240, SP
-	MOVQ	BX, 200(SP)
-	MOVQ	R12, 208(SP)
-	MOVQ	R13, 216(SP)
-	MOVQ	R14, 224(SP)
-	MOVQ	R15, 232(SP)
+	SUBQ	$256, SP
+	MOVQ	BX, 208(SP)
+	MOVQ	R12, 216(SP)
+	MOVQ	R13, 224(SP)
+	MOVQ	R14, 232(SP)
+	MOVQ	R15, 240(SP)
 	MOVQ	DI, 32(SP)
 	MOVQ	SI, 40(SP)
 	MOVQ	DX, 48(SP)
 	MOVQ	CX, 56(SP)
 	MOVQ	R8, 64(SP)
 	MOVQ	R9, 72(SP)
-	MOVQ	$0, 160(SP)	// hidden
+	MOVQ	R10, 160(SP)	// hidden
+	MOVQ	AX, 168(SP)	// slot
+	LEAQ	16(BP), AX
+	MOVQ	AX, 176(SP)	// stack
 	MOVSD	X0, 96(SP)
 	MOVSD	X1, 104(SP)
 	MOVSD	X2, 112(SP)
@@ -86,9 +131,11 @@ TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
 	MOVSD	X5, 136(SP)
 	MOVSD	X6, 144(SP)
 	MOVSD	X7, 152(SP)
-	MOVQ	$0, 168(SP)	// nr
+	MOVQ	$0, 184(SP)	// nr
+	MOVQ	$0, 192(SP)	// nf
+	MOVQ	$0, 200(SP)	// off
 
-	MOVQ	·callBlockFn(SB), AX
+	MOVQ	·enterFn(SB), AX
 	MOVQ	(AX), AX
 	MOVQ	AX, 0(SP)
 	LEAQ	32(SP), AX
@@ -101,62 +148,12 @@ TEXT blockEntry<>(SB), NOSPLIT|NOFRAME, $0
 	MOVSD	96(SP), X0
 	MOVSD	104(SP), X1
 
-	MOVQ	200(SP), BX
-	MOVQ	208(SP), R12
-	MOVQ	216(SP), R13
-	MOVQ	224(SP), R14
-	MOVQ	232(SP), R15
-	ADDQ	$240, SP
-	POPQ	BP
-	RET
-
-// The same for a block that returns a Rect: the first argument is the address
-// to write it to, and the block comes second.
-TEXT rectEntry<>(SB), NOSPLIT|NOFRAME, $0
-	PUSHQ	BP
-	MOVQ	SP, BP
-	SUBQ	$240, SP
-	MOVQ	BX, 200(SP)
-	MOVQ	R12, 208(SP)
-	MOVQ	R13, 216(SP)
-	MOVQ	R14, 224(SP)
-	MOVQ	R15, 232(SP)
-	MOVQ	SI, 32(SP)
-	MOVQ	DX, 40(SP)
-	MOVQ	CX, 48(SP)
-	MOVQ	R8, 56(SP)
-	MOVQ	R9, 64(SP)
-	MOVQ	$0, 72(SP)
-	MOVQ	DI, 160(SP)	// hidden
-	MOVSD	X0, 96(SP)
-	MOVSD	X1, 104(SP)
-	MOVSD	X2, 112(SP)
-	MOVSD	X3, 120(SP)
-	MOVSD	X4, 128(SP)
-	MOVSD	X5, 136(SP)
-	MOVSD	X6, 144(SP)
-	MOVSD	X7, 152(SP)
-	MOVQ	$0, 168(SP)	// nr
-
-	MOVQ	·callBlockFn(SB), AX
-	MOVQ	(AX), AX
-	MOVQ	AX, 0(SP)
-	LEAQ	32(SP), AX
-	MOVQ	AX, 8(SP)
-	MOVQ	$0, 16(SP)
-	CALL	runtime·cgocallback(SB)
-
-	MOVQ	32(SP), AX
-	MOVQ	40(SP), DX
-	MOVSD	96(SP), X0
-	MOVSD	104(SP), X1
-
-	MOVQ	200(SP), BX
-	MOVQ	208(SP), R12
-	MOVQ	216(SP), R13
-	MOVQ	224(SP), R14
-	MOVQ	232(SP), R15
-	ADDQ	$240, SP
+	MOVQ	208(SP), BX
+	MOVQ	216(SP), R12
+	MOVQ	224(SP), R13
+	MOVQ	232(SP), R14
+	MOVQ	240(SP), R15
+	ADDQ	$256, SP
 	POPQ	BP
 	RET
 
@@ -258,3 +255,6 @@ GLOBL ·rectEntryPC(SB), NOPTR, $8
 
 DATA ·globalBlockClass+0(SB)/8, $gesso_NSConcreteGlobalBlock(SB)
 GLOBL ·globalBlockClass(SB), NOPTR, $8
+
+DATA ·slotEntriesPC+0(SB)/8, $slotEntries<>(SB)
+GLOBL ·slotEntriesPC(SB), NOPTR, $8

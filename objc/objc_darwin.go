@@ -86,6 +86,17 @@ func (l Lib) Symbol(name string) (Func, error) {
 	return Func(a), nil
 }
 
+// Var returns the value of the variable called name, such as a struct a
+// framework exports. [Lib.Constant] is shorter for objects.
+func Var[T any](l Lib, name string) (T, error) {
+	a, err := l.Symbol(name)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return **(**T)(unsafe.Pointer(&a)), nil
+}
+
 // Constant returns the object in the variable called name, such as an
 // NSString constant.
 func (l Lib) Constant(name string) (ID, error) {
@@ -101,11 +112,14 @@ func loadError() error {
 	if p == 0 {
 		return errors.New("unknown error")
 	}
-	return errors.New(goString(p))
+	return errors.New(GoString(p))
 }
 
-// goString returns a copy of the C string at p.
-func goString(p uintptr) string {
+// GoString returns a copy of the C string at p, or "" if p is 0.
+func GoString(p uintptr) string {
+	if p == 0 {
+		return ""
+	}
 	b := *(**byte)(unsafe.Pointer(&p))
 	n := 0
 	for *(*byte)(unsafe.Add(unsafe.Pointer(b), n)) != 0 {
@@ -127,9 +141,9 @@ func (id ID) send(s SEL, args []any) *call {
 }
 
 // Send sends the message s with args, for methods that return an object or
-// nothing. The methods below are the same for other results. Arguments may
-// be of any type [Func.Call] takes, and must match what the method declares:
-// C has no way to check them. Constants are passed as int.
+// nothing. The methods below, and the function [Send], are the same for other
+// results. Arguments may be of any type [Func.Call] takes, and must match what
+// the method declares.
 func (id ID) Send(s SEL, args ...any) ID {
 	c := id.send(s, args)
 	r := c.r[0]
@@ -207,8 +221,9 @@ func (id ID) Rect(s SEL, args ...any) Rect {
 // super being the class above the one whose method is running.
 func (id ID) SendSuper(super ID, s SEL, args ...any) ID {
 	c := newCall(msgSendSuper)
-	c.super = [2]uintptr{uintptr(id), uintptr(super)}
-	c.int(uintptr(unsafe.Pointer(&c.super)), 8)
+	to := (*[2]ID)(c.memory(16))
+	*to = [2]ID{id, super}
+	c.int(uintptr(unsafe.Pointer(to)), 8)
 	c.int(uintptr(s), 8)
 	c.args(args)
 	c.do()
@@ -223,7 +238,9 @@ func (id ID) SendSuper(super ID, s SEL, args ...any) ID {
 type Signature string
 
 // The signatures of the methods gesso implements, named after the results
-// and then the arguments following self and _cmd.
+// and then the arguments following self and _cmd. Any other encoding will do
+// as well: a method that takes two objects and an NSInteger and returns nothing
+// is "v@:@@q".
 const (
 	Void             Signature = "v@:"
 	VoidID           Signature = "v@:@"
@@ -247,9 +264,9 @@ const (
 // sent to; it reads the arguments after self and _cmd from m, in order, and
 // sets any result on m.
 type Method struct {
-	Name string
-	Sig  Signature
-	Fn   func(self ID, m *Msg)
+	Name string                // the selector, such as "tableView:didClickRow:"
+	Sig  Signature             // how C calls it
+	Fn   func(self ID, m *Msg) // what it does
 }
 
 // NewClass defines a class called name, a subclass of super that declares

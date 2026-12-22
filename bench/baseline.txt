@@ -259,7 +259,7 @@ PASS
 ok  	github.com/0xdsqr/gesso/internal/apidoc	0.235s
 goos: darwin
 goarch: arm64
-pkg: github.com/0xdsqr/gesso/internal/objc
+pkg: github.com/0xdsqr/gesso/objc
 cpu: Apple M1 Pro
 BenchmarkCall-10         	37773740	        31.67 ns/op	       0 B/op	       0 allocs/op
 BenchmarkCall-10         	38993163	        31.19 ns/op	       0 B/op	       0 allocs/op
@@ -286,7 +286,7 @@ BenchmarkCallback-10     	14742150	        81.55 ns/op	       0 B/op	       0 al
 BenchmarkCallback-10     	14732060	        81.53 ns/op	       0 B/op	       0 allocs/op
 BenchmarkCallback-10     	14710501	        81.51 ns/op	       0 B/op	       0 allocs/op
 PASS
-ok  	github.com/0xdsqr/gesso/internal/objc	29.023s
+ok  	github.com/0xdsqr/gesso/objc	29.023s
 PASS
 ok  	github.com/0xdsqr/gesso/internal/opentype	0.141s
 goos: darwin

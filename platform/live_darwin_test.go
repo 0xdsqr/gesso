@@ -11,7 +11,7 @@ import (
 	"github.com/0xdsqr/gesso/geom"
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/input"
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 // With GESSO_LIVE=1 the tests first open a real window and have AppKit

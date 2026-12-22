@@ -2,7 +2,7 @@
 
 What gesso does today, and what is planned next. Ticked items are done.
 
-- [x] **Pure Go, zero dependencies.** Builds with `CGO_ENABLED=0` and nothing but the standard library. Gesso has its own bridge to C and Objective-C ([internal/objc](../internal/objc)), rasterizer ([internal/raster](../internal/raster)) and font reader ([internal/opentype](../internal/opentype)), and CI fails if `go.mod` requires anything.
+- [x] **Pure Go, zero dependencies.** Builds with `CGO_ENABLED=0` and nothing but the standard library. Gesso has its own bridge to C and Objective-C ([objc](../objc)), rasterizer ([internal/raster](../internal/raster)) and font reader ([internal/opentype](../internal/opentype)), and CI fails if `go.mod` requires anything.
 - [x] **Declarative layout.** Rows, columns and stacks with grow, padding, gaps, alignment, clipping and scroll views, rebuilt each frame from plain Go.
 - [x] **Software rendering.** Retina-aware canvas with rounded rectangles, strokes, paths (lines, quadratic and cubic curves, arcs), linear gradients, clipping and image blending.
 - [x] **Text.** The system font (SF on macOS) with a plain built-in font as fallback, a glyph cache, kerning, bold, and word or preformatted wrapping.
@@ -35,6 +35,7 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [ ] **Linux.** Wayland and X11 windows, input and clipboard.
 - [ ] **Windows.** Win32 windows, input and clipboard.
 - [ ] **GPU rendering.** An optional Metal backend for large or animated windows.
+- [x] **Calling macOS directly.** The [objc](../objc) bridge is public but unstable: load any framework, call C functions, send messages, define classes, and hand Go functions to C, still without cgo.
 - [x] **Documentation and tests.** Doc comments on every exported name, unit tests, and sample apps with screenshots drawn from their code.
 - [ ] **A first release.** A stable `v0.1` API with semantic versioning.
 - [ ] **Infinite canvas.** A pannable, zoomable surface that holds tiles and panels, arranged like a tiling window manager inside one window, with pinch and scroll to move around.

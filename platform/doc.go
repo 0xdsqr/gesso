@@ -4,7 +4,7 @@
 // alert dialogs, menu bar items and notifications.
 //
 // macOS is reached through the Objective-C runtime with gesso's own bridge, in
-// internal/objc, so neither cgo nor any other module is needed. On other
+// package objc, so neither cgo nor any other module is needed. On other
 // systems [Run] returns an error wrapping [errors.ErrUnsupported] and the rest
 // of the package does nothing.
 //

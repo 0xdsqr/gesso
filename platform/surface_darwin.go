@@ -6,7 +6,7 @@ import (
 	"unsafe"
 
 	"github.com/0xdsqr/gesso/gfx"
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 // surfaces are the buffers a window's frames are shown from.

@@ -94,7 +94,7 @@ A drawn frame still has to reach the screen. Gesso keeps its own canvas and show
 
 These are `platform` BenchmarkPresent and BenchmarkToBGRA. They cover gesso's side; what Core Animation then spends on a commit is in the idle table.
 
-Calls to macOS go through gesso's own bridge, `internal/objc`, and allocate nothing:
+Calls to macOS go through gesso's own bridge, `objc`, and allocate nothing:
 
 | Call | Time |
 | --- | ---: |

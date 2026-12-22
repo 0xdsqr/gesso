@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 const (

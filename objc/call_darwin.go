@@ -2,6 +2,7 @@ package objc
 
 import (
 	"math"
+	"reflect"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -27,10 +28,10 @@ import (
 //go:cgo_import_dynamic gesso_NSConcreteGlobalBlock _NSConcreteGlobalBlock "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic _ _ "/usr/lib/libobjc.A.dylib"
 
-// Addresses of the functions above, of loadCall and of blockEntry, set by
+// Addresses of the functions above and of those in the assembly, set by
 // data directives in call_darwin_*.s.
 var (
-	loadCallPC, blockEntryPC Func
+	loadCallPC, blockEntryPC, slotEntriesPC Func
 
 	dlopen, dlsym, dlerror             Func
 	msgSend, msgSendSuper              Func
@@ -47,27 +48,27 @@ type Func uintptr
 func cgocall(fn, arg unsafe.Pointer) int32
 
 // maxStack is how many words of arguments can be passed on the stack.
-const maxStack = 16
+const maxStack = 32
 
 // call is one call to C. The assembly knows the layout as far as stack.
 type call struct {
 	fn     uintptr
-	r      [9]uintptr // integer registers; on arm64 r[8] points to a large result
+	r      [9]uintptr // integer registers; on arm64 r[8] says where to write a large result
 	f      [8]uint64  // floating-point registers
 	nstack uintptr    // words used in stack
 	stack  [maxStack]uintptr
 
-	nr, nf int     // registers used so far
-	off    uintptr // bytes of stack used so far
-	ret    [4]float64
-	super  [2]uintptr
+	nr, nf int         // registers used so far
+	off    uintptr     // bytes of stack used so far
+	nmem   int         // words used in mem
+	mem    [32]uintptr // structs that C gets or writes through a pointer
 }
 
 var calls = sync.Pool{New: func() any { return new(call) }}
 
 func newCall(fn Func) *call {
 	c := calls.Get().(*call)
-	c.fn, c.nr, c.nf, c.off = uintptr(fn), 0, 0, 0
+	c.fn, c.nr, c.nf, c.off, c.nmem = uintptr(fn), 0, 0, 0, 0
 	return c
 }
 
@@ -78,6 +79,17 @@ func (c *call) do() {
 }
 
 func (c *call) free() { calls.Put(c) }
+
+// memory returns size bytes that stay put until the call is freed.
+func (c *call) memory(size uintptr) unsafe.Pointer {
+	n := int(size+7) / 8
+	if c.nmem+n > len(c.mem) {
+		panic("objc: structs too large")
+	}
+	p := unsafe.Pointer(&c.mem[c.nmem])
+	c.nmem += n
+	return p
+}
 
 // Ref is a pointer to Go memory, to pass to C.
 type Ref struct{ p unsafe.Pointer }
@@ -154,6 +166,8 @@ func (c *call) arg(a any) {
 		c.int(uintptr(v), 8)
 	case uintptr:
 		c.int(v, 8)
+	case Func:
+		c.int(uintptr(v), 8)
 	case Ref:
 		c.int(uintptr(v.p), 8)
 	case *Block:
@@ -168,6 +182,14 @@ func (c *call) arg(a any) {
 		c.int(uintptr(v), 8)
 	case uint:
 		c.int(uintptr(v), 8)
+	case int64:
+		c.int(uintptr(v), 8)
+	case uint64:
+		c.int(uintptr(v), 8)
+	case int8:
+		c.int(uintptr(v), 1)
+	case uint8:
+		c.int(uintptr(v), 1)
 	case int16:
 		c.int(uintptr(v), 2)
 	case uint16:
@@ -189,7 +211,10 @@ func (c *call) arg(a any) {
 	case Range:
 		c.pair(uintptr(v.Location), uintptr(v.Length))
 	default:
-		panic("objc: argument of a type that call.arg does not list")
+		// The second word of an interface points to the value, except for the
+		// few types that are themselves a pointer, which layoutOf refuses.
+		l := layoutOf(reflect.TypeOf(a))
+		c.value(l, (*[2]unsafe.Pointer)(unsafe.Pointer(&a))[1])
 	}
 }
 
@@ -206,8 +231,15 @@ func (c *call) pair(a, b uintptr) {
 }
 
 // Call calls f with args and returns its result if that is an integer or a
-// pointer. Arguments may be integers, floats, bools, and the types of this package;
-// pass a pointer with [ToC].
+// pointer; the function [Call] returns other types. Arguments may be integers,
+// floats, bools, the types of this package, and structs of these. Pass a
+// pointer with [ToC].
+//
+// C cannot check the arguments, so each must be as wide as the function
+// declares: a CGFloat is a float64, a uint32_t is a uint32, and a Go constant
+// is passed as an int or a float64. A function that takes any number of
+// arguments, such as printf, looks for the extra ones elsewhere and cannot be
+// called.
 func (f Func) Call(args ...any) uintptr {
 	c := newCall(f)
 	c.args(args)

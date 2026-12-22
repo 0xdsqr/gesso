@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 // TestCoreText compares what this package reads from every font that comes

@@ -2,7 +2,7 @@ package platform
 
 import (
 	"github.com/0xdsqr/gesso/input"
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 // keyCodes gives the place on the keyboard for each of the numbers macOS has

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/0xdsqr/gesso/input"
-	"github.com/0xdsqr/gesso/internal/objc"
+	"github.com/0xdsqr/gesso/objc"
 )
 
 // Only the name check is tested: the Secret functions run the real keychain.

@@ -126,8 +126,8 @@ func TestArguments(t *testing.T) {
 		{"id:", VoidID, func(_ ID, m *Msg) { say("id %d", m.ID()) }},
 		{"range:r:", VoidIDRange, func(_ ID, m *Msg) { say("id %d range %d %d", m.ID(), m.Uint(), m.Uint()) }},
 		{"point:p:u:", VoidIDPointUint, func(_ ID, m *Msg) {
-			id := m.ID()
-			say("id %d point %v %v uint %d", id, math.Float64frombits(m.f[0]), math.Float64frombits(m.f[1]), m.Uint())
+			id, p := m.ID(), Arg[Point](m)
+			say("id %d point %v %v uint %d", id, p.X, p.Y, m.Uint())
 		}},
 		{"b", Bool, func(_ ID, m *Msg) { m.ReturnBool(true) }},
 		{"bid:", BoolID, func(_ ID, m *Msg) { m.ReturnBool(m.ID() == 1) }},
@@ -394,7 +394,7 @@ func TestThreads(t *testing.T) {
 func TestSetenvReachesC(t *testing.T) {
 	get := libc(t, "getenv")
 	t.Setenv("GESSO_OBJC_TEST", "yes")
-	if p := callString(get, "GESSO_OBJC_TEST"); p == 0 || goString(p) != "yes" {
+	if p := callString(get, "GESSO_OBJC_TEST"); p == 0 || GoString(p) != "yes" {
 		t.Error("C does not see os.Setenv")
 	}
 	os.Unsetenv("GESSO_OBJC_TEST")
