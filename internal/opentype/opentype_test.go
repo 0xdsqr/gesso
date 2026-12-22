@@ -398,6 +398,37 @@ func TestCFFOutline(t *testing.T) {
 	}
 }
 
+// Old fonts make accented letters by naming two others in endchar.
+func TestCFFAccent(t *testing.T) {
+	const rline, hmove, end = "\x05", "\x16", "\x0e"
+	letter := program(1, hmove, 5, 5, rline, end)
+	accent := program(2, hmove, 3, 3, rline, end)
+	glyphs, _ := readIndex(cffIndex(program(end), letter, accent, program(30, 40, 97, 193, end), program(99, 30, 40, 97, 193, end)))
+	want := segs(Move, at{1, 0}, Line, at{6, 5}, Move, at{32, 40}, Line, at{35, 43})
+	// The names of a and grave are 66 and 124.
+	for name, charset := range map[string][]byte{
+		"list":      join([]byte{0}, words(66, 124, 300, 301)),
+		"runs":      {1, 0, 66, 0, 0, 124, 0, 1, 44, 1},
+		"long runs": {2, 0, 66, 0, 0, 0, 124, 0, 0, 1, 44, 0, 1},
+	} {
+		c := &cff{glyphs: glyphs, charset: charset}
+		for g := 3; g <= 4; g++ {
+			var in interpreter
+			var o Outline
+			if err := in.run(c, g, &o); err != nil || !reflect.DeepEqual(o.Segments, want) {
+				t.Errorf("%s: glyph %d gives %v, %v", name, g, o.Segments, err)
+			}
+		}
+	}
+	c := &cff{adobe: true}
+	c.glyphs.n = 229
+	for code, want := range map[int]int{32: 1, 97: 66, 126: 95, 127: 0, 161: 96, 193: 124, 200: 131, 201: 0, 245: 145, 251: 149, 255: 0, -1: 0} {
+		if got := c.standardGlyph(code); got != want {
+			t.Errorf("code %d is glyph %d, want %d", code, got, want)
+		}
+	}
+}
+
 func TestKern(t *testing.T) {
 	pairs := func(v ...int) []byte { // format 0's count, search fields and records
 		return join(words(len(v)/3, 0, 0, 0), words(v...))

@@ -6,6 +6,8 @@ import "errors"
 // Technical Notes #5176 and #5177.
 type cff struct {
 	glyphs, global index
+	charset        table   // the names of the glyphs from the second on
+	adobe          bool    // the names are Adobe's standard ones in order
 	local          []index // the private subroutines of each font dict
 	selector       table   // which font dict each glyph uses
 }
@@ -51,6 +53,7 @@ func (x index) at(i int) table {
 
 // Operators of the dictionaries, those of two bytes with 12 in the high one.
 const (
+	dictCharset     = 15
 	dictCharStrings = 17
 	dictPrivate     = 18
 	dictSubrs       = 19
@@ -78,7 +81,7 @@ func dict(t table) map[int][]int {
 				i++
 			}
 			switch b {
-			case dictCharStrings, dictPrivate, dictSubrs, dictFDArray, dictFDSelect:
+			case dictCharset, dictCharStrings, dictPrivate, dictSubrs, dictFDArray, dictFDSelect:
 				found[b] = args
 				args = nil
 			}
@@ -129,6 +132,11 @@ func parseCFF(t table) (*cff, error) {
 	if at := top[dictCharStrings]; len(at) == 1 {
 		c.glyphs, _ = readIndex(t.from(at[0]))
 	}
+	if at := top[dictCharset]; len(at) == 0 || at[0] == 0 {
+		c.adobe = true
+	} else if at[0] > 2 { // 1 and 2 are of small capitals and such
+		c.charset = t.from(at[0])
+	}
 	if at := top[dictFDArray]; len(at) == 1 {
 		// Large fonts are divided into several with a dictionary each.
 		fonts, _ := readIndex(t.from(at[0]))
@@ -168,6 +176,70 @@ func (c *cff) subrs(g int) index {
 	return c.local[i]
 }
 
+// standard has the runs of codes that Adobe's standard encoding uses, as the
+// first and last of each. The names of the characters are numbered in order.
+var standard = [...][2]uint8{
+	{32, 126},
+	{161, 175},
+	{177, 180},
+	{182, 189},
+	{191, 191},
+	{193, 200},
+	{202, 203},
+	{205, 208},
+	{225, 225},
+	{227, 227},
+	{232, 235},
+	{241, 241},
+	{245, 245},
+	{248, 251},
+}
+
+// standardGlyph returns the glyph for a code of Adobe's standard encoding, or
+// 0 if there is none.
+func (c *cff) standardGlyph(code int) int {
+	name, found := 1, false
+	for _, r := range standard {
+		if code <= int(r[1]) {
+			name += code - int(r[0])
+			found = code >= int(r[0])
+			break
+		}
+		name += int(r[1]-r[0]) + 1
+	}
+	if !found {
+		return 0
+	}
+	if c.adobe {
+		if name < c.glyphs.n {
+			return name
+		}
+		return 0
+	}
+	t := c.charset
+	switch format := t.u8(0); format {
+	case 0:
+		for g := 1; g < c.glyphs.n && 1+2*g <= len(t); g++ {
+			if t.u16(2*g-1) == name {
+				return g
+			}
+		}
+	case 1, 2: // runs of names, each its first and how many more there are
+		size := 2 + format
+		for g, at := 1, 1; g < c.glyphs.n && at+size <= len(t); at += size {
+			first, more := t.u16(at), t.u8(at+2)
+			if format == 2 {
+				more = t.u16(at + 2)
+			}
+			if k := name - first; k >= 0 && k <= more && g+k < c.glyphs.n {
+				return g + k
+			}
+			g += more + 1
+		}
+	}
+	return 0
+}
+
 // interpreter runs glyph programs: numbers are pushed on a stack, and
 // operators use all of it.
 type interpreter struct {
@@ -180,6 +252,11 @@ type interpreter struct {
 	stems  int
 	open   bool // a contour has been started
 	steps  int
+	accent struct {
+		set   bool
+		at    Point  // where the accent goes
+		codes [2]int // the letter and the accent, in the standard encoding
+	}
 }
 
 var errProgram = errors.New("opentype: bad glyph program")
@@ -187,6 +264,22 @@ var errProgram = errors.New("opentype: bad glyph program")
 func (in *interpreter) run(c *cff, g int, o *Outline) error {
 	*in = interpreter{out: o, global: c.global, local: c.subrs(g)}
 	_, err := in.exec(c.glyphs.at(g), 0)
+	if accent := in.accent; err == nil && accent.set {
+		// An old way to make an accented letter out of two other glyphs.
+		for i, code := range accent.codes {
+			g := c.standardGlyph(code)
+			in.n, in.stems, in.pen, in.local = 0, 0, Point{}, c.subrs(g)
+			if i == 1 {
+				in.pen = accent.at
+			}
+			if g == 0 {
+				continue
+			}
+			if _, err = in.exec(c.glyphs.at(g), 0); err != nil {
+				break
+			}
+		}
+	}
 	in.out = nil
 	return err
 }
@@ -270,6 +363,12 @@ func (in *interpreter) exec(t table, depth int) (done bool, err error) {
 		case opReturn:
 			return false, nil
 		case opEndChar:
+			if in.n >= 4 && !in.accent.set {
+				v := in.stack[in.n-4:]
+				in.accent.set = true
+				in.accent.at = Point{v[0], v[1]}
+				in.accent.codes = [2]int{int(v[2]), int(v[3])}
+			}
 			return true, nil
 		case opCallSubr, opCallGSubr:
 			if in.n == 0 {
