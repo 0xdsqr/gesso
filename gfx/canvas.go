@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
+	"slices"
 
 	"github.com/0xdsqr/gesso/geom"
 )
@@ -30,6 +31,7 @@ type Canvas struct {
 	clip    pxRect
 	clips   []pxRect
 	scratch *pathScratch
+	cov     []byte // one row of coverage, for FillShadowAround
 }
 
 type pxRect struct{ x0, y0, x1, y1 int }
@@ -234,13 +236,13 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 	// How much of the pixel around p lies between lo and hi.
 	along := func(p, lo, hi float32) float32 { return max(min(p+0.5, hi)-max(p-0.5, lo), 0) }
 	hollow := stroke > 0 && hw > stroke && hh > stroke
-	cover := func(px, py float32) float32 {
+	coverage := func(px, py float32) float32 {
 		if radius == 0 {
 			a := along(px, cx-hw, cx+hw) * along(py, cy-hh, cy+hh)
 			if hollow {
 				a -= along(px, cx-hw+stroke, cx+hw-stroke) * along(py, cy-hh+stroke, cy+hh-stroke)
 			}
-			return max(a, 0)
+			return a
 		}
 		d := sdRoundRect(px-cx, py-cy, hw, hh, radius)
 		a := clamp01(0.5 - d)
@@ -250,7 +252,25 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 		}
 		return a
 	}
+	cover := func(px, py float32) uint32 {
+		if a := coverage(px, py); a > 0 {
+			return uint32(a*255 + 0.5)
+		}
+		return 0
+	}
 
+	// Away from the corners coverage depends on x or y alone: the columns
+	// from fx0 to fx1 are alike along any row, and the rows from fy0 to fy1
+	// down any column.
+	corner := radius
+	if stroke > 0 {
+		corner = max(radius, stroke+inner)
+	}
+	fx0, fx1 := alike(cx, hw-corner-2, x0, x1)
+	fy0, fy1 := alike(cy, hh-corner-2, y0, y1)
+
+	var spans [maxRowSpans]rowSpan
+	n := 0
 	b0, b1 := float32(-1), float32(-1)
 	for py := y0; py < y1; py++ {
 		fy := float32(py) + 0.5
@@ -266,14 +286,33 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 		b2 := max(halfAt(dy, hw-1, hh-1, max(radius-1, 0)), b1)
 		b3 := max(bOut, b2)
 		row := c.Pix[py*c.Stride:]
+		keep := py == fy0 && fy1 > fy0 // the spans of this row, for those like it
+		put := func(s rowSpan) {
+			if !keep {
+				s.paint(row, col)
+				return
+			}
+			if n < len(spans) {
+				spans[n] = s
+			}
+			n++
+		}
+		edge := func(from, to int) {
+			for px := from; px < to; px++ {
+				end := px + 1
+				if px >= fx0 && px < fx1 {
+					end = min(fx1, to)
+				}
+				if cov := cover(float32(px)+0.5, fy); cov > 0 {
+					put(rowSpan{px, end, cov, false})
+				}
+				px = end - 1
+			}
+		}
 		edges := func(lo, hi float32) {
 			l0, l1, r0, r1 := band(cx, lo, hi, x0, x1)
-			for px := l0; px < l1; px++ {
-				blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
-			}
-			for px := r0; px < r1; px++ {
-				blendCov(row[px*4:px*4+4], col, cover(float32(px)+0.5, fy))
-			}
+			edge(l0, l1)
+			edge(r0, r1)
 		}
 		if stroke > 0 {
 			edges(b0, b1)
@@ -281,13 +320,87 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 		if b2 > b1 {
 			l0, l1, r0, r1 := band(cx, b1, b2, x0, x1)
 			if l1 > l0 {
-				fillSpan(row[l0*4:l1*4], col, 1)
+				put(rowSpan{l0, l1, 255, true})
 			}
 			if r1 > r0 {
-				fillSpan(row[r0*4:r1*4], col, 1)
+				put(rowSpan{r0, r1, 255, true})
 			}
 		}
 		edges(b2, b3)
+		if !keep {
+			continue
+		}
+		if n > len(spans) {
+			// Too many to keep, so draw this row and the rest one by one.
+			fy0, fy1, n = 0, 0, 0
+			py--
+			continue
+		}
+		c.paintRows(spans[:n], fy0, fy1, col)
+		py = fy1 - 1
+	}
+}
+
+// alike returns the pixels, within lo to hi, whose centres are no more than
+// half from c. It returns none when the numbers are too large to be sure.
+func alike(c, half float32, lo, hi int) (int, int) {
+	if !(half >= 0 && half < 1<<20) {
+		return lo, lo
+	}
+	a := pxClamp(math.Ceil(float64(c-half-0.5)), lo, hi)
+	return a, pxClamp(math.Floor(float64(c+half-0.5))+1, a, hi)
+}
+
+// rowSpan is a run of pixels in a row with the same coverage. Pixels of the
+// body of a shape, wholly covered, are blended with rounding of their own.
+type rowSpan struct {
+	x0, x1 int
+	cov    uint32
+	body   bool
+}
+
+const maxRowSpans = 24
+
+func (s rowSpan) paint(row []byte, col Color) {
+	switch {
+	case s.body:
+		fillSpan(row[s.x0*4:s.x1*4], col)
+	case s.x1 == s.x0+1:
+		blend(row[s.x0*4:s.x0*4+4], col, s.cov)
+	default:
+		blendSpan(row[s.x0*4:s.x1*4], col, s.cov)
+	}
+}
+
+// paintRows draws the same spans, which do not overlap, in each of the rows
+// from y0 to y1.
+func (c *Canvas) paintRows(spans []rowSpan, y0, y1 int, col Color) {
+	if col.A == 255 {
+		// Edges on whole pixels are as solid as the body, so draw them with it.
+		slices.SortFunc(spans, func(a, b rowSpan) int { return a.x0 - b.x0 })
+		n := 0
+		for _, s := range spans {
+			s.body = s.cov == 255
+			if n > 0 && s.body && spans[n-1].body && spans[n-1].x1 == s.x0 {
+				spans[n-1].x1 = s.x1
+				continue
+			}
+			spans[n] = s
+			n++
+		}
+		spans = spans[:n]
+	}
+	for _, s := range spans {
+		first := c.Pix[y0*c.Stride:]
+		s.paint(first, col)
+		for y := y0 + 1; y < y1; y++ {
+			row := c.Pix[y*c.Stride:]
+			if s.body && col.A == 255 {
+				copy(row[s.x0*4:s.x1*4], first[s.x0*4:s.x1*4])
+			} else {
+				s.paint(row, col)
+			}
+		}
 	}
 }
 
@@ -325,12 +438,9 @@ func sdRoundRect(x, y, hw, hh, r float32) float32 {
 	return outside + min(max(qx, qy), 0) - r
 }
 
-func fillSpan(span []byte, col Color, a float32) {
-	if a <= 0 {
-		return
-	}
-	cov := uint32(a*255 + 0.5)
-	p := premul(col, cov)
+// fillSpan paints col over the whole of span.
+func fillSpan(span []byte, col Color) {
+	p := premul(col, 255)
 	switch p[3] {
 	case 0:
 		return
@@ -368,23 +478,39 @@ func scale2(d, a uint64) uint64 {
 	return rb | ag
 }
 
-func blendCov(dst []byte, col Color, a float32) {
-	if a > 0 {
-		blend(dst, col, uint32(a*255+0.5))
-	}
-}
-
+// blend paints col over one pixel with coverage cov. Red and blue are
+// calculated in one word and green and alpha in another, each product
+// divided by 255 and rounded to the nearest.
 func blend(dst []byte, col Color, cov uint32) {
 	a := uint32(col.A) * cov / 255
-	if a == 255 {
-		dst[0], dst[1], dst[2], dst[3] = col.R, col.G, col.B, 255
-		return
-	}
+	d := binary.LittleEndian.Uint32(dst)
 	ia := 255 - a
-	dst[0] = uint8((uint32(col.R)*a + uint32(dst[0])*ia + 127) / 255)
-	dst[1] = uint8((uint32(col.G)*a + uint32(dst[1])*ia + 127) / 255)
-	dst[2] = uint8((uint32(col.B)*a + uint32(dst[2])*ia + 127) / 255)
-	dst[3] = uint8(a + (uint32(dst[3])*ia+127)/255)
+	rb := (uint32(col.R)|uint32(col.B)<<16)*a + (d&0x00ff00ff)*ia + 0x00800080
+	rb = (rb + (rb>>8)&0x00ff00ff) >> 8 & 0x00ff00ff
+	ag := (uint32(col.G)|0xff<<16)*a + (d>>8&0x00ff00ff)*ia + 0x00800080
+	ag = (ag + (ag>>8)&0x00ff00ff) &^ 0x00ff00ff
+	binary.LittleEndian.PutUint32(dst, rb|ag)
+}
+
+// blendSpan is blend for a run of pixels, two at a time.
+func blendSpan(span []byte, col Color, cov uint32) {
+	a := uint64(uint32(col.A) * cov / 255)
+	ia := 255 - a
+	srb := (uint64(col.R)|uint64(col.B)<<16)*a + 0x00800080
+	sag := (uint64(col.G)|0xff<<16)*a + 0x00800080
+	srb |= srb << 32
+	sag |= sag << 32
+	for ; len(span) >= 8; span = span[8:] {
+		d := binary.LittleEndian.Uint64(span)
+		rb := srb + (d&lanes)*ia
+		rb = (rb + (rb>>8)&lanes) >> 8 & lanes
+		ag := sag + (d>>8&lanes)*ia
+		ag = (ag + (ag>>8)&lanes) &^ lanes
+		binary.LittleEndian.PutUint64(span, rb|ag)
+	}
+	if len(span) >= 4 {
+		blend(span, col, cov)
+	}
 }
 
 func premul(c Color, cov uint32) [4]byte {
@@ -461,43 +587,82 @@ func (c *Canvas) FillShadowAround(r geom.Rect, radius, blur float32, col Color, 
 	}
 	cx, cy := p.X+p.W/2, p.Y+p.H/2
 	hw, hh := p.W/2, p.H/2
-	for py := y0; py < y1; py++ {
+	// As in roundRect, coverage away from the corners depends on x or y alone.
+	corner := max(radius, s) + 1
+	fx0, fx1 := alike(cx, hw-corner, x0, x1)
+	fy0, fy1 := alike(cy, hh-corner, y0, y1)
+	if cap(c.cov) < x1-x0 {
+		c.cov = make([]byte, x1-x0)
+	}
+	cov := c.cov[:x1-x0] // of the pixels of a row, from x0
+	for py := y0; py < y1; {
 		fy := float32(py) + 0.5
 		dy := abs(fy - cy)
+		end := py + 1 // rows from py to end are alike
+		if py >= fy0 && py < fy1 {
+			end = fy1
+		}
+		skip0, skip1 := 0, 0
+		if hx1 > hx0 && hy1 > hy0 {
+			switch {
+			case py < hy0:
+				end = min(end, hy0)
+			case py < hy1:
+				end = min(end, hy1)
+				skip0, skip1 = hx0, hx1
+			}
+		}
+		// around calls fn with what is left of the pixels a to b without the
+		// hole.
+		around := func(a, b int, fn func(a, b int)) {
+			if skip1 > skip0 {
+				if e := min(b, skip0); a < e {
+					fn(a, e)
+				}
+				a = max(a, skip1)
+			}
+			if a < b {
+				fn(a, b)
+			}
+		}
 		out := halfAt(dy, hw+s, hh+s, radius+s)
 		if out < 0 {
+			py = end
 			continue
 		}
 		in := halfAt(dy, hw-s, hh-s, max(radius-s, 0))
-		row := c.Pix[py*c.Stride:]
-		skip0, skip1 := 0, 0
-		if py >= hy0 && py < hy1 && hx1 > hx0 {
-			skip0, skip1 = hx0, hx1
-		}
 		if in >= 0 {
 			l0, l1, _, _ := band(cx, -1, in, x0, x1)
-			fill := func(a, b int) {
-				if b > a {
-					fillSpan(row[a*4:b*4], col, 1)
+			around(l0, l1, func(a, b int) {
+				for y := py; y < end; y++ {
+					fillSpan(c.Pix[y*c.Stride+a*4:y*c.Stride+b*4], col)
+				}
+			})
+		}
+		at := func(px int) uint8 {
+			d := sdRoundRect(float32(px)+0.5-cx, fy-cy, hw, hh, radius)
+			f := clamp01(0.5 - d/blur)
+			return uint8(f*f*(3-2*f)*255 + 0.5)
+		}
+		fade := func(a, b int) {
+			if a >= b {
+				return
+			}
+			for px := a; px < b; px++ {
+				v := at(px)
+				cov[px-x0] = v
+				if px >= fx0 && px < fx1 {
+					for px++; px < min(fx1, b); px++ {
+						cov[px-x0] = v
+					}
+					px--
 				}
 			}
-			if skip1 > skip0 {
-				fill(l0, min(l1, skip0))
-				fill(max(l0, skip1), l1)
-			} else {
-				fill(l0, l1)
-			}
+			around(a, b, func(a, b int) { c.BlendMask(cov[a-x0:], b-a, end-py, 0, a, py, col) })
 		}
 		l0, l1, r0, r1 := band(cx, in, max(out, in), x0, x1)
-		for _, sp := range [2][2]int{{l0, l1}, {r0, r1}} {
-			for px := sp[0]; px < sp[1]; px++ {
-				if px >= skip0 && px < skip1 {
-					continue
-				}
-				d := sdRoundRect(float32(px)+0.5-cx, fy-cy, hw, hh, radius)
-				f := clamp01(0.5 - d/blur)
-				blendCov(row[px*4:px*4+4], col, f*f*(3-2*f))
-			}
-		}
+		fade(l0, l1)
+		fade(r0, r1)
+		py = end
 	}
 }
