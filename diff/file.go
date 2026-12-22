@@ -2,6 +2,7 @@ package diff
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -392,7 +393,7 @@ var ErrMismatch = errors.New("diff: text does not match the hunk")
 // the lines of the new text. Lines are as [SplitLines] gives them; whether
 // the texts end with a line feed is not checked.
 func (f *File) Apply(old []string) ([]string, error) {
-	out := make([]string, 0, len(old)+f.Added-f.Removed)
+	out := make([]string, 0, max(len(old)+f.Added-f.Removed, 0))
 	at := 0
 	for i := range f.Hunks {
 		h := &f.Hunks[i]
@@ -434,8 +435,37 @@ func needsQuotes(p string) bool {
 // feed.
 const noNewline = "\\ No newline at end of file"
 
+// quote returns a name in quotes, the way git writes and reads it: with
+// octal escapes for bytes that have no short one.
+func quote(name string) string {
+	b := []byte{'"'}
+	for i := range len(name) {
+		switch c := name[i]; {
+		case c == '"' || c == '\\':
+			b = append(b, '\\', c)
+		case c == '\n':
+			b = append(b, `\n`...)
+		case c == '\t':
+			b = append(b, `\t`...)
+		case c < 0x20 || c == 0x7F:
+			b = fmt.Appendf(b, `\%03o`, c)
+		default:
+			b = append(b, c)
+		}
+	}
+	return string(append(b, '"'))
+}
+
+// gitName returns the name as git writes it, in quotes only if it needs them.
+func gitName(name string) string {
+	if needsQuotes(name) {
+		return quote(name)
+	}
+	return name
+}
+
 // String returns the file as a unified diff, with --- and +++ headers and
-// its hunks, as [Parse] reads it and git apply accepts it. Names get git's
+// its hunks, and git's lines for a rename if the names differ, as [Parse] reads it and git apply accepts it. Names get git's
 // a/ and b/ prefixes, and are quoted when they hold control characters,
 // quotes or backslashes. An empty name is /dev/null; when both names are
 // empty, as for a [Compare] result nobody has named, the headers read
@@ -448,7 +478,7 @@ func (f *File) String() string {
 		case name == "":
 			b.WriteString("/dev/null")
 		case needsQuotes(name):
-			b.WriteString(strconv.Quote(dir + name))
+			b.WriteString(quote(dir + name))
 		default:
 			b.WriteString(dir)
 			b.WriteString(name)
@@ -458,6 +488,15 @@ func (f *File) String() string {
 	if f.OldName == "" && f.NewName == "" {
 		b.WriteString("--- a\n+++ b\n")
 	} else {
+		if f.OldName != "" && f.NewName != "" && f.OldName != f.NewName {
+			// Without this git takes both names for the new one.
+			b.WriteString("diff --git " + gitName("a/"+f.OldName) + " " + gitName("b/"+f.NewName) + "\n")
+			b.WriteString("rename from " + gitName(f.OldName) + "\n")
+			b.WriteString("rename to " + gitName(f.NewName) + "\n")
+			if len(f.Hunks) == 0 {
+				return b.String()
+			}
+		}
 		side("--- ", "a/", f.OldName)
 		side("+++ ", "b/", f.NewName)
 	}

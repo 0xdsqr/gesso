@@ -493,6 +493,10 @@ func TestParseFiles(t *testing.T) {
 		{"rename with spaces", "diff --git a/old name.go b/new name.go\nrename from old name.go\nrename to new name.go\n", "old name.go>new name.go 0"},
 		{"name holding b/", "diff --git a/x b/y b/x b/y\nold mode 100644\nnew mode 100755\n", "x b/y>x b/y 0"},
 		{"other prefixes", "diff --git i/x w/x\n--- i/x\n+++ w/x\n" + hunk, "x>x 1"},
+		{"no prefixes", "diff --git src/x.go src/x.go\n--- src/x.go\n+++ src/x.go\n" + hunk, "src/x.go>src/x.go 1"},
+		{"no prefixes or directory", "diff --git x.go x.go\n--- x.go\n+++ x.go\n" + hunk, "x.go>x.go 1"},
+		{"no prefixes, renamed", "diff --git src/x.go src/y.go\nrename from src/x.go\nrename to src/y.go\n", "src/x.go>src/y.go 0"},
+		{"@@ in the message", "Subject: x\n\n@@ is the hunk marker\n---\n\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n" + hunk, "x>x 1"},
 		{"empty added", "diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n", ">e 0"},
 		{"empty deleted", "diff --git a/e b/e\ndeleted file mode 100644\nindex e69de29..0000000\n", "e> 0"},
 		{"no --- lines", "diff --git a/x b/x\n" + hunk, "x>x 1"},
@@ -515,7 +519,8 @@ func TestStringNames(t *testing.T) {
 		{"", "", "--- a\n+++ b\n"},
 		{"", "x", "--- /dev/null\n+++ b/x\n"},
 		{"x", "", "--- a/x\n+++ /dev/null\n"},
-		{"a\tb", "a b", "--- \"a/a\\tb\"\n+++ b/a b\n"},
+		{"a\tb", "a b", "diff --git \"a/a\\tb\" b/a b\nrename from \"a\\tb\"\nrename to a b\n--- \"a/a\\tb\"\n+++ b/a b\n"},
+		{"a\x01b", "a\x01b", "--- \"a/a\\001b\"\n+++ \"b/a\\001b\"\n"},
 	} {
 		f.OldName, f.NewName = tt.old, tt.new
 		if got := f.String(); !strings.HasPrefix(got, tt.want) {
@@ -665,4 +670,11 @@ func FuzzWords(f *testing.F) {
 		check(a, ra)
 		check(b, rb)
 	})
+}
+
+func TestApplyToTooLittle(t *testing.T) {
+	f := parseOne(t, "--- a/x\n+++ b/x\n@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d\n")
+	if _, err := f.Apply([]string{"a"}); err != ErrMismatch {
+		t.Errorf("got %v", err)
+	}
 }

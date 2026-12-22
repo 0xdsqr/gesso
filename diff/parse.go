@@ -147,7 +147,7 @@ func Parse(patch string) ([]*File, error) {
 			f.Binary = true
 		case strings.HasPrefix(l, "@@@") && f != nil && f.Combined:
 			skip = true
-		case strings.HasPrefix(l, "@@ "):
+		case strings.HasPrefix(l, "@@ -"):
 			if f == nil || f.Binary || f.Combined {
 				start()
 			}
@@ -202,6 +202,11 @@ func gitHeader(f *File, l string, sure *bool) bool {
 // first " b/" and the rename lines or --- and +++ lines that follow give
 // the names.
 func gitNames(s string) (old, new string, sure bool) {
+	if half := len(s) / 2; len(s)%2 == 1 && s[half] == ' ' && s[:half] == s[half+1:] {
+		// With diff.noprefix set there is no first directory to drop.
+		n := unquote(s[:half])
+		return n, n, true
+	}
 	if strings.HasPrefix(s, `"`) {
 		q, err := strconv.QuotedPrefix(s)
 		if err == nil && strings.HasPrefix(s[len(q):], " ") {
