@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -53,6 +54,7 @@ type Root struct {
 	glides      map[string]*glide
 	under       []*Node // the scrolling nodes under the pointer
 	scrolling   string  // the node a trackpad scroll moves
+	zooming     bool    // the trackpad scroll zooms a board, and so its momentum counts for nothing
 	revealCaret bool    // after a key was typed
 	dnd         dragState
 	dmg         damage
@@ -131,11 +133,19 @@ func (r *Root) Draw(c *gfx.Canvas) {
 		if r.revealNow(r.reveal) {
 			r.build()
 		}
+		r.revealOnBoards(r.reveal)
 		r.reveal = ""
 	}
 	if r.revealCaret {
 		if r.caretIntoView() {
 			r.build()
+			r.focusPath()
+		}
+		if slices.ContainsFunc(r.path, func(n *Node) bool { return n.board() != nil }) {
+			n := r.path[len(r.path)-1].fieldNode()
+			if n != nil && r.revealIn(r.path, n.outer(n.ext.field.caretSpot(n.frame))) {
+				r.animating = true
+			}
 		}
 		r.revealCaret = false
 	}
@@ -160,7 +170,7 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	}
 	r.pruneAnims()
 	r.pruneStates()
-	if len(r.glides) > 0 {
+	if len(r.glides) > 0 || r.arenas[r.flip^1].moving {
 		r.animating = true
 	}
 	if r.animating && r.host != nil {
@@ -182,12 +192,12 @@ func (r *Root) Reveal(key string) { r.reveal = key }
 func (r *Root) revealNow(key string) bool {
 	var n, sc *Node
 	for i := len(r.layers) - 1; i >= 0 && n == nil; i-- {
-		n, sc = findInScroll(r.layers[i].node, key, nil)
+		n, sc = findInScroll(r.layers[i].node, key, nil, nil)
 	}
 	if n == nil {
-		n, sc = findInScroll(r.tree, key, nil)
+		n, sc = findInScroll(r.tree, key, nil, nil)
 	}
-	return n != nil && sc != nil && r.scrollTo(sc, n.frame)
+	return n != nil && sc != nil && r.scrollTo(sc, n.Frame())
 }
 
 // caretIntoView scrolls the focused text field's caret into view and reports
@@ -196,19 +206,26 @@ func (r *Root) caretIntoView() bool {
 	if r.focusPath(); len(r.path) == 0 {
 		return false
 	}
-	var sc *Node
+	var sc, board *Node
 	for _, n := range r.path {
 		if n.scroll && n.key != "" {
-			sc = n
+			sc, board = n, nil
+		}
+		if n.board() != nil && board == nil {
+			board = n
 		}
 	}
 	n := r.path[len(r.path)-1].fieldNode()
-	return sc != nil && n != nil && r.scrollTo(sc, n.ext.field.caretIn(n.frame))
+	if sc != nil && n != nil && board != nil { // which moves to show the field
+		return r.scrollTo(sc, board.Frame())
+	}
+	return sc != nil && n != nil && r.scrollTo(sc, n.outer(n.ext.field.caretIn(n.frame)))
 }
 
-// scrollTo scrolls sc just enough to show what is at f, and reports whether it
-// had to.
+// scrollTo scrolls sc just enough to show what is at f in the window, and
+// reports whether it had to.
 func (r *Root) scrollTo(sc *Node, f geom.Rect) bool {
+	f = sc.inner(f)
 	view := sc.frame.Inset(sc.pad)
 	off := r.scroll[sc.key]
 	switch {
@@ -224,15 +241,23 @@ func (r *Root) scrollTo(sc *Node, f geom.Rect) bool {
 	return true
 }
 
-func findInScroll(n *Node, key string, sc *Node) (*Node, *Node) {
+// findInScroll returns the node with key and what scrolls around it. If the node
+// is on a board inside that, it returns the board, which moves to show the node.
+func findInScroll(n *Node, key string, sc, board *Node) (*Node, *Node) {
 	if n.key == key {
+		if board != nil {
+			return board, sc
+		}
 		return n, sc
 	}
 	if n.scroll && n.key != "" {
-		sc = n
+		sc, board = n, nil
+	}
+	if n.board() != nil && board == nil {
+		board = n
 	}
 	for _, c := range n.children {
-		if f, s := findInScroll(c, key, sc); f != nil {
+		if f, s := findInScroll(c, key, sc, board); f != nil {
 			return f, s
 		}
 	}
@@ -256,10 +281,13 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 			if n := r.find(r.dragKey); n != nil && n.ext != nil {
 				switch {
 				case n.ext.onPointer != nil:
-					n.ext.onPointer(ev, n.frame)
+					n.ext.onPointer(n.innerEvent(ev), n.frame)
 					return true, true
 				case n.ext.onDrag != nil:
-					n.ext.onDrag(ev.Pos, n.frame)
+					n.ext.onDrag(n.innerPoint(ev.Pos), n.frame)
+					return true, true
+				case n.ext.board != nil:
+					n.pointBoard(n.innerEvent(ev))
 					return true, true
 				}
 			}
@@ -291,15 +319,21 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		hit := r.hit(ev.Pos)
 		r.press = keyOf(hit)
 		r.hoverAt, r.tipWaker = now(), ""
-		changed := r.setFocus(keyOf(r.top(ev.Pos).focusAt(ev.Pos)), false)
+		changed := false
+		if hit == nil || hit.ext == nil || !hit.ext.keepFocus {
+			changed = r.setFocus(keyOf(r.top(ev.Pos).focusAt(ev.Pos)), false)
+		}
 		if hit != nil && hit.ext != nil {
 			switch {
 			case hit.ext.onPointer != nil:
 				r.dragKey = hit.key
-				hit.ext.onPointer(ev, hit.frame)
+				hit.ext.onPointer(hit.innerEvent(ev), hit.frame)
 			case hit.ext.onDrag != nil:
 				r.dragKey = hit.key
-				hit.ext.onDrag(ev.Pos, hit.frame)
+				hit.ext.onDrag(hit.innerPoint(ev.Pos), hit.frame)
+			case hit.ext.board != nil:
+				r.dragKey = hit.key
+				hit.pointBoard(hit.innerEvent(ev))
 			}
 		}
 		return r.press != "", r.press != "" || changed
@@ -312,8 +346,13 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 		r.press = ""
 		dragged := r.dragKey != ""
 		if dragged {
-			if d := r.find(r.dragKey); d != nil && d.ext != nil && d.ext.onPointer != nil {
-				d.ext.onPointer(ev, d.frame)
+			if d := r.find(r.dragKey); d != nil && d.ext != nil {
+				switch {
+				case d.ext.onPointer != nil:
+					d.ext.onPointer(d.innerEvent(ev), d.frame)
+				case d.ext.onDrag == nil && d.ext.board != nil:
+					dragged = d.ext.board.drag
+				}
 			}
 		}
 		r.dragKey = ""
@@ -335,7 +374,7 @@ func (r *Root) Handle(ev input.Event) (handled, redraw bool) {
 	case input.Scroll:
 		return r.scrollEvent(ev)
 	case input.Magnify, input.Rotate, input.Swipe, input.SmartMagnify:
-		h := r.top(ev.Pos).gesture(ev)
+		h := r.top(ev.Pos).gesture(ev, ev.Pos)
 		return h, h
 	}
 	return false, false
@@ -378,6 +417,7 @@ func (r *Root) build() {
 	r.tree = r.view(&r.cx)
 	r.markReveal(r.tree)
 	r.tree.forget()
+	space, deviceScale = 1, max(r.scale, 0.01)
 	r.tree.place(geom.Rect{W: r.size.W, H: r.size.H}, r.scroll)
 	r.placeLayers()
 	a.finish()
@@ -401,12 +441,13 @@ func (n *Node) hit(p geom.Point) *Node {
 	if n.clip && !inside {
 		return nil
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if h := n.children[i].hit(p); h != nil {
+		if h := n.children[i].hit(in); h != nil {
 			return h
 		}
 	}
-	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDouble != nil || n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.draggable || n.ext.tooltip != "")) {
+	if inside && n.key != "" && (n.onClick != nil || n.ext != nil && (n.ext.onDouble != nil || n.ext.onDrag != nil || n.ext.onPointer != nil || n.ext.draggable || n.ext.tooltip != "" || n.ext.board != nil)) {
 		return n
 	}
 	return nil
@@ -420,8 +461,9 @@ func (n *Node) dragAt(p geom.Point) bool {
 	if inside && n.drag {
 		return true
 	}
+	in := n.inward(p)
 	for _, c := range n.children {
-		if c.dragAt(p) {
+		if c.dragAt(in) {
 			return true
 		}
 	}
@@ -434,8 +476,9 @@ func (n *Node) scrollsAt(p geom.Point, out []*Node) []*Node {
 	if !n.frame.Contains(p) {
 		return out
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if s := n.children[i].scrollsAt(p, out); len(s) > len(out) {
+		if s := n.children[i].scrollsAt(in, out); len(s) > len(out) {
 			out = s
 			break
 		}
@@ -446,17 +489,22 @@ func (n *Node) scrollsAt(p geom.Point, out []*Node) []*Node {
 	return out
 }
 
-func (n *Node) gesture(ev input.Event) bool {
-	inside := n.frame.Contains(ev.Pos)
+// gesture offers ev, at p in the points of n's frame, to n and what is in it.
+func (n *Node) gesture(ev input.Event, p geom.Point) bool {
+	inside := n.frame.Contains(p)
 	if n.clip && !inside {
 		return false
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if n.children[i].gesture(ev) {
+		if n.children[i].gesture(ev, in) {
 			return true
 		}
 	}
-	return inside && n.ext != nil && n.ext.onGesture != nil && n.ext.onGesture(ev)
+	if !inside || n.ext == nil {
+		return false
+	}
+	return n.ext.onGesture != nil && n.ext.onGesture(n.innerEvent(ev)) || n.ext.board != nil && n.gestureBoard(ev, p)
 }
 
 func (n *Node) contextAt(p geom.Point) *Node {
@@ -464,8 +512,9 @@ func (n *Node) contextAt(p geom.Point) *Node {
 	if n.clip && !inside {
 		return nil
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if c := n.children[i].contextAt(p); c != nil {
+		if c := n.children[i].contextAt(in); c != nil {
 			return c
 		}
 	}

@@ -29,6 +29,8 @@ func (n *Node) intrinsic() geom.Size {
 func (n *Node) measure() geom.Size {
 	var s geom.Size
 	switch {
+	case n.board() != nil:
+		// Without edges, so without a size of its own.
 	case n.list != nil:
 		s.H = float32(n.list.content(n.gap)) + n.pad.Vertical()
 	case n.face != nil && n.wrap:
@@ -93,7 +95,7 @@ func (n *Node) measureHeight(w float32) float32 {
 	switch {
 	case n.fixedH:
 		return n.height
-	case n.scroll && n.maxH <= 0:
+	case n.scroll && n.maxH <= 0, n.board() != nil:
 		return 0
 	case n.list != nil:
 		return float32(n.list.content(n.gap)) + n.pad.Vertical()
@@ -170,13 +172,13 @@ func (n *Node) rowWidths(inner float32) {
 func (n *Node) place(r geom.Rect, offsets scrollOffsets) {
 	r.X += n.offset.X
 	r.Y += n.offset.Y
-	n.frame = r
+	n.frame, n.space = r, space
 	n.arrange(r, offsets)
 	n.reach = geom.Rect{}
 	if r.Empty() {
 		return // nothing in a node without a size is shown
 	}
-	n.reach = n.visual().Inset(geom.All(-damageMargin))
+	n.reach = n.visual().Inset(geom.All(-n.margin()))
 	if !n.clip {
 		for _, c := range n.children {
 			n.reach = union(n.reach, c.reach)
@@ -191,6 +193,10 @@ func (n *Node) arrange(r geom.Rect, offsets scrollOffsets) {
 		return
 	}
 	if len(n.children) == 0 {
+		return
+	}
+	if n.board() != nil {
+		n.placeBoard(r, offsets)
 		return
 	}
 	inner := r.Inset(n.pad)

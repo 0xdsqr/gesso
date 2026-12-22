@@ -1071,6 +1071,22 @@ func (f *TextField) caretIn(r geom.Rect) geom.Rect {
 	return geom.Rect{X: r.X, Y: r.Y + float32(f.caretLine(f.cursor))*f.lineH, W: r.W, H: f.lineH}
 }
 
+// caretSpot is caretIn, but as narrow as the caret.
+func (f *TextField) caretSpot(r geom.Rect) geom.Rect {
+	c := f.caretIn(r)
+	f.sync()
+	if !f.hasCarets || f.Multiline && len(f.lines) == 0 {
+		return c
+	}
+	x := f.cursorX(0) - f.scrollX
+	if f.Multiline {
+		x = f.cursorX(f.caretLine(f.cursor))
+	}
+	c.X += min(max(x, 0), max(r.W, 0))
+	c.W = 2
+	return c
+}
+
 // TextInput reports whether a text field has focus, and where its caret is.
 // Pass it as the window's TextInput callback so input methods work.
 func (r *Root) TextInput() (active bool, caret geom.Rect) {
@@ -1085,5 +1101,5 @@ func (r *Root) TextInput() (active bool, caret geom.Rect) {
 		return false, geom.Rect{}
 	}
 	r.composing = f
-	return true, f.caret
+	return true, r.path[len(r.path)-1].fieldNode().outer(f.caret)
 }

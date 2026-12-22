@@ -9,6 +9,21 @@ import (
 // Focused reports whether the node with key has keyboard focus.
 func (cx *Ctx) Focused(key string) bool { return key != "" && cx.r.focus == key }
 
+// FocusWithin reports whether the node with key, or something in it, has
+// keyboard focus. It goes by the last tree built, so a node takes a frame to
+// count.
+func (cx *Ctx) FocusWithin(key string) bool {
+	r := cx.r
+	if key == "" || r.focus == "" || r.tree == nil {
+		return false
+	}
+	if r.focus == key {
+		return true
+	}
+	n := r.find(key)
+	return n != nil && n.Find(r.focus) != nil
+}
+
 // FocusVisible reports whether the node with key has focus that came from
 // the keyboard, so a focus ring should show.
 func (cx *Ctx) FocusVisible(key string) bool { return cx.Focused(key) && cx.r.focusVisible }
@@ -225,7 +240,7 @@ func (r *Root) paintFocus(c *gfx.Canvas, root *Node) {
 	t := r.Theme()
 	w := t.Size.Focus
 	c.PushClip(clip)
-	c.StrokeRoundRect(n.frame.Inset(geom.All(-w)), n.radius+w, w, t.Color.Focus)
+	c.StrokeRoundRect(n.Frame().Inset(geom.All(-w)), n.radius*n.shown()+w, w, t.Color.Focus)
 	c.PopClip()
 }
 
@@ -257,8 +272,9 @@ func (n *Node) focusAt(p geom.Point) *Node {
 	if n.clip && !inside {
 		return nil
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if f := n.children[i].focusAt(p); f != nil {
+		if f := n.children[i].focusAt(in); f != nil {
 			return f
 		}
 	}
@@ -268,12 +284,14 @@ func (n *Node) focusAt(p geom.Point) *Node {
 	return nil
 }
 
+// findClipped finds the node with key and what clips it. Both rectangles are in
+// the points of the window.
 func (n *Node) findClipped(key string, clip geom.Rect) (*Node, geom.Rect, bool) {
 	if n.key == key {
 		return n, clip, true
 	}
 	if n.clip {
-		clip = clip.Intersect(n.frame)
+		clip = clip.Intersect(n.Frame())
 	}
 	for _, c := range n.children {
 		if f, cl, ok := c.findClipped(key, clip); ok {

@@ -72,6 +72,7 @@ type Node struct {
 	hForW   float32
 	hForH   float32
 	main    float32
+	space   float32 // how much larger than its own size the node is shown
 
 	bg     gfx.Color
 	border gfx.Color
@@ -248,6 +249,10 @@ type nodeExt struct {
 	onRawKey  func(input.Event) bool
 	shortcuts []shortcut
 	access    *access.Info
+	board     *Camera
+	grid      float32
+	gridCol   gfx.Color
+	keepFocus bool
 }
 
 type shortcut struct {
@@ -320,6 +325,11 @@ func (n *Node) OnScroll(fn func(ev input.Event, frame geom.Rect) bool) *Node {
 // node needs a key.
 func (n *Node) Focusable() *Node { n.focus = true; return n }
 
+// KeepFocus has a press on the node leave the keyboard focus where it is, as for
+// a button in a toolbar or the space between two panes. The node needs a key and
+// a handler for the press.
+func (n *Node) KeepFocus() *Node { n.extra().keepFocus = true; return n }
+
 // OnKey passes key events to fn while the node or one of its descendants has
 // focus. fn reports whether it handled the key; unhandled keys go on to the
 // node's ancestors.
@@ -377,8 +387,9 @@ func (n *Node) Add(children ...*Node) *Node {
 	return n
 }
 
-// Frame returns the rectangle layout gave the node, in window coordinates.
-func (n *Node) Frame() geom.Rect { return n.frame }
+// Frame returns the rectangle the node has in the window, as large as it is
+// shown if it is in a [Board].
+func (n *Node) Frame() geom.Rect { return n.outer(n.frame) }
 
 // Find returns the node with key k in this subtree, or nil.
 func (n *Node) Find(k string) *Node {

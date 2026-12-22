@@ -330,4 +330,8 @@ const (
 	CursorPointer
 	// CursorText is the I-beam used over editable text.
 	CursorText
+	// CursorResizeX is used over what is dragged left and right to resize.
+	CursorResizeX
+	// CursorResizeY is used over what is dragged up and down to resize.
+	CursorResizeY
 )

@@ -242,6 +242,10 @@ func nsCursor(c input.Cursor) objc.ID {
 		return class("NSCursor").Send(sel("pointingHandCursor"))
 	case input.CursorText:
 		return class("NSCursor").Send(sel("IBeamCursor"))
+	case input.CursorResizeX:
+		return class("NSCursor").Send(sel("resizeLeftRightCursor"))
+	case input.CursorResizeY:
+		return class("NSCursor").Send(sel("resizeUpDownCursor"))
 	default:
 		return class("NSCursor").Send(sel("arrowCursor"))
 	}

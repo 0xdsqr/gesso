@@ -21,6 +21,8 @@ type arena struct {
 	scrolled []scrolled
 	// far has lists build rows out of view too, for assistive technology.
 	far bool
+	// moving is set when the view of a board is on its way somewhere.
+	moving bool
 }
 
 // scrolled is a scrolling node and how far down it was laid out.
@@ -35,7 +37,7 @@ func (a *arena) reset() {
 	a.exts.reset()
 	a.lists.reset()
 	a.infos.reset()
-	a.scrolled = a.scrolled[:0]
+	a.scrolled, a.moving = a.scrolled[:0], false
 }
 
 func (a *arena) finish() {

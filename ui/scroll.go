@@ -14,6 +14,7 @@ func (r *Root) scrollBy(n *Node, ev input.Event) bool {
 	if ev.Delta.Y == 0 {
 		return false
 	}
+	ev = n.innerEvent(ev)
 	old := r.scroll[n.key]
 	if ev.Precise {
 		delete(r.glides, n.key)
@@ -53,13 +54,27 @@ func (r *Root) canScroll(n *Node, dy float32) bool {
 
 func (n *Node) scrolls() bool { return n.scroll && n.scrollMax > 0 }
 
-func (n *Node) handlesScroll() bool { return n.ext != nil && n.ext.onScroll != nil }
+func (n *Node) handlesScroll() bool {
+	return n.ext != nil && (n.ext.onScroll != nil || n.ext.board != nil)
+}
+
+// takeScroll offers a scroll to n's handler and then, if it is one, the board.
+func (n *Node) takeScroll(ev input.Event) bool {
+	ev = n.innerEvent(ev)
+	return n.ext.onScroll != nil && n.ext.onScroll(ev, n.frame) || n.ext.board != nil && n.scrollBoard(ev)
+}
 
 // scrollEvent gives a scroll to the innermost node under the pointer that has a
 // use for it: one whose handler takes it, or that can still move that way. If
 // there is none it goes to the innermost that scrolls. A trackpad scroll and
 // its momentum stay with the node they started on.
 func (r *Root) scrollEvent(ev input.Event) (handled, redraw bool) {
+	if !ev.Momentum {
+		r.zooming = false
+	}
+	if r.zooming || r.zoomScroll(ev) {
+		return true, !ev.Momentum
+	}
 	top := r.top(ev.Pos)
 	if ev.Phase == input.PhaseBegan && !ev.Momentum {
 		r.scrolling = ""
@@ -68,7 +83,7 @@ func (r *Root) scrollEvent(ev input.Event) (handled, redraw bool) {
 	if r.scrolling != "" && (ev.Phase != input.PhaseNone || ev.Momentum) {
 		if n := top.Find(r.scrolling); n != nil {
 			if n.handlesScroll() {
-				if n.ext.onScroll(ev, n.frame) {
+				if n.takeScroll(ev) {
 					return true, true
 				}
 				declined = n
@@ -78,13 +93,16 @@ func (r *Root) scrollEvent(ev input.Event) (handled, redraw bool) {
 		}
 	}
 	r.under = top.scrollsAt(ev.Pos, r.under[:0])
+	// A scroll to the side is of no use to what scrolls up and down, if there is
+	// a board around it.
+	sideways := abs(ev.Delta.X) > abs(ev.Delta.Y) && slices.ContainsFunc(r.under, func(n *Node) bool { return n.board() != nil })
 	var first *Node
 	for _, n := range r.under {
-		if n.handlesScroll() && n != declined && (first == nil || ev.Delta.Y != 0) && n.ext.onScroll(ev, n.frame) {
+		if n.handlesScroll() && n != declined && (first == nil || ev.Delta.Y != 0) && n.takeScroll(ev) {
 			r.scrolling = n.key
 			return true, true
 		}
-		if !n.scrolls() {
+		if !n.scrolls() || sideways {
 			continue
 		}
 		if first == nil {

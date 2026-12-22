@@ -58,8 +58,8 @@ func (d *damage) changes(n *Node, clip geom.Rect) {
 	box := n.frame.Inset(n.pad)
 	at := n.ext.fit.Rect(box, float32(w), float32(h))
 	for _, p := range d.parts {
-		if r := gfx.Covers(w, h, p, at, d.scale).Intersect(box).Intersect(clip); !r.Empty() {
-			d.inside = append(d.inside, r)
+		if r := gfx.Covers(w, h, p, at, d.scale*n.shown()).Intersect(box).Intersect(clip); !r.Empty() {
+			d.inside = append(d.inside, n.outer(r))
 		}
 	}
 }
@@ -124,9 +124,21 @@ func (n *Node) visual() geom.Rect {
 	return vis
 }
 
+// margin is how far outside its frame a node may paint, for edges between
+// pixels.
+func (n *Node) margin() float32 {
+	if n.space >= 1 || !(n.space > 0) {
+		return damageMargin
+	}
+	return damageMargin / n.space
+}
+
 func (n *Node) fingerprint(frame uint64) uint64 {
 	h := uint64(fnvOffset)
 	h = mixRect(h, n.frame)
+	if n.space != 1 {
+		h = MixFloat(h, n.space)
+	}
 	h = MixColor(h, n.bg)
 	h = MixColor(h, n.border)
 	h = MixFloat(h, n.borderW)
@@ -150,6 +162,12 @@ func (n *Node) fingerprint(frame uint64) uint64 {
 		h = MixFloat(h, e.shadowBlur)
 		h = MixFloat(h, e.shadowY)
 	}
+	if e := n.ext; e != nil && e.grid > 0 {
+		h = MixColor(MixFloat(h, e.grid), e.gridCol)
+		for _, v := range [...]float64{e.board.X, e.board.Y, e.board.zoom()} {
+			h = Mix(h, math.Float64bits(v))
+		}
+	}
 	if n.draw != nil {
 		if n.ext != nil && n.ext.versioned {
 			h = mixRect(Mix(h, n.ext.version), geom.Rect{X: n.pad.Top, Y: n.pad.Left, W: n.pad.Bottom, H: n.pad.Right})
@@ -164,18 +182,23 @@ func (n *Node) record(d *damage, out []mark, clip geom.Rect) []mark {
 	if n.reach.Intersect(clip).Empty() {
 		return out
 	}
-	if vis := n.visual().Inset(geom.All(-damageMargin)).Intersect(clip); !vis.Empty() {
-		out = append(out, mark{r: vis, h: n.fingerprint(d.frame)})
+	if vis := n.visual().Inset(geom.All(-n.margin())).Intersect(clip); !vis.Empty() {
+		out = append(out, mark{r: n.outer(vis), h: n.fingerprint(d.frame)})
 		if n.ext != nil && n.ext.bitmap != nil {
 			d.changes(n, clip)
 		}
 		if n.ext != nil && n.ext.parts != nil {
+			from := len(out)
 			out = n.ext.parts(out, n.frame, clip)
+			for i := range out[from:] {
+				out[from+i].r = n.outer(out[from+i].r)
+			}
 		}
 	}
 	if n.clip {
 		clip = clip.Intersect(n.frame)
 	}
+	clip = n.inwardRect(clip)
 	for _, c := range n.children {
 		out = c.record(d, out, clip)
 	}
@@ -192,10 +215,11 @@ func (r *Root) recordFocus(out []mark, root *Node, window geom.Rect) []mark {
 	}
 	w := r.Theme().Size.Focus + damageMargin
 	h := MixString(fnvOffset, r.focus)
-	h = mixRect(h, n.frame)
-	h = MixFloat(h, n.radius)
+	f := n.Frame()
+	h = mixRect(h, f)
+	h = MixFloat(h, n.radius*n.shown())
 	h = MixColor(h, r.Theme().Color.Focus)
-	return append(out, mark{r: n.frame.Inset(geom.All(-w)).Intersect(clip), h: h})
+	return append(out, mark{r: f.Inset(geom.All(-w)).Intersect(clip), h: h})
 }
 
 const maxDirty = 8

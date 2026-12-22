@@ -17,14 +17,25 @@ func (n *Node) Paint(c *gfx.Canvas) {
 	if n.reach.Intersect(clip).Empty() {
 		return
 	}
-	if !n.visual().Inset(geom.All(-damageMargin)).Intersect(clip).Empty() {
+	if !n.visual().Inset(geom.All(-n.margin())).Intersect(clip).Empty() {
 		n.paintSelf(c)
 	}
 	if n.clip {
 		c.PushClip(n.frame)
 	}
-	for _, ch := range n.children {
-		ch.Paint(c)
+	if n.board() != nil && len(n.children) > 0 {
+		// The children are laid out in points of another size, so all it takes
+		// to zoom is to paint with that many pixels to a point.
+		scale := c.Scale
+		c.Scale *= n.children[0].space / n.space
+		for _, ch := range n.children {
+			ch.Paint(c)
+		}
+		c.Scale = scale
+	} else {
+		for _, ch := range n.children {
+			ch.Paint(c)
+		}
 	}
 	if n.clip {
 		c.PopClip()
@@ -48,12 +59,15 @@ func (n *Node) paintSelf(c *gfx.Canvas) {
 	if n.bg.A > 0 {
 		var hole geom.Rect
 		if len(n.children) > 0 {
-			hole = hidden(n.children, n.frame.Intersect(c.ClipRect()), c.Scale)
+			hole = n.covered(n.frame.Intersect(c.ClipRect()), c.Scale)
 		}
 		c.FillRoundRectAround(n.frame, n.radius, n.bg, hole)
 	}
+	if n.ext != nil && n.ext.grid > 0 && n.ext.gridCol.A > 0 {
+		n.paintGrid(c)
+	}
 	if n.draw != nil {
-		c.PushClip(n.frame.Inset(geom.All(-damageMargin)))
+		c.PushClip(n.frame.Inset(geom.All(-n.margin())))
 		n.draw(c, n.frame)
 		c.PopClip()
 	}
@@ -84,13 +98,23 @@ func hidden(nodes []*Node, clip geom.Rect, scale float32) geom.Rect {
 			// Clear of the corners, and of edges that fall between pixels.
 			r = n.frame.Inset(geom.All(n.radius*0.3 + 1/scale)).Intersect(clip)
 		} else {
-			r = hidden(n.children, vis, scale)
+			r = n.covered(vis, scale)
 		}
 		if area(r) > area(best) {
 			best = r
 		}
 	}
 	return best
+}
+
+// covered returns what of clip is hidden by what is in n, in the points of n's
+// frame.
+func (n *Node) covered(clip geom.Rect, scale float32) geom.Rect {
+	if n.board() == nil || len(n.children) == 0 {
+		return hidden(n.children, clip, scale)
+	}
+	z := n.children[0].space / n.space
+	return scaleRect(hidden(n.children, scaleRect(clip, 1/z), scale*z), z)
 }
 
 func (n *Node) paintLabel(c *gfx.Canvas) {
@@ -109,7 +133,7 @@ func (n *Node) paintText(c *gfx.Canvas) {
 	lh := n.lineHeight()
 	// Lines that overflow the frame are cut off, as partial repaint only
 	// covers the frame.
-	c.PushClip(n.frame.Inset(geom.All(-damageMargin)))
+	c.PushClip(n.frame.Inset(geom.All(-n.margin())))
 	clip := c.ClipRect()
 	y := box.Y + (lh-m.LineHeight)/2 + m.Ascent
 	for _, l := range n.lines(box.W) {

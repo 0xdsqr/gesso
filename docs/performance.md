@@ -24,7 +24,7 @@ To run only the per-frame interaction benchmarks:
 
 ```sh
 nix develop -c go test -run='^$' -benchmem -count=6 \
-  -bench='Virtual|Hover|Typing|TextArea|Slider|Animate|Progress|Resize|Unchanged|Form|Menu|Dialog|Nodes' ./ui ./widget
+  -bench='Virtual|Board|Hover|Typing|TextArea|Slider|Animate|Progress|Resize|Unchanged|Form|Menu|Dialog|Nodes' ./ui ./widget
 ```
 
 Compare a change with the recorded baseline using `benchstat bench/baseline.txt new.txt`. `nix build .#benchstat` provides it. `launchbench -h` lists its options, including `-n` (launches per app), `-budget` (fail if the p90 wall time is over this) and `-idle`.
@@ -120,6 +120,8 @@ Each row is one frame: handle the input, rebuild the tree, lay it out, find what
 | Indeterminate progress, 10 bars (1600×1200 canvas) | `widget` ProgressFrame | 139 µs | 1.7% | 0.83% | 52.6% | 817 | 30 |
 | Window resize, 100,000-row list | `ui` ResizeVirtual100000 | 619 µs | 7.4% | 3.7% | 100% | 183 | 15 |
 | Window resize, 120-widget form | `widget` FormResize | 1.90 ms | 22.8% | 11.4% | 100% | 13,638 | 483 |
+| Pan a board of 24 tiles, each with a 100-row list | `ui` BoardPan | 1.77 ms | 21.2% | 10.6% | 94.7% | 4,858 | 387 |
+| Zoom that board | `ui` BoardZoom | 2.28 ms | 27.4% | 13.7% | 86.4% | 26,232 | 652 |
 | Nothing changed, 100,000-row list | `ui` UnchangedFrame100000 | 5.87 µs | 0.07% | 0.035% | 0% | 104 | 15 |
 | Nothing changed, 120-widget form | `widget` FormIdle | 38.1 µs | 0.46% | 0.23% | 0% | 13,261 | 483 |
 | Full repaint, 100,000-row list | `ui` VirtualFrame100000 | 701 µs | 8.4% | 4.2% | 100% | 194 | 15 |

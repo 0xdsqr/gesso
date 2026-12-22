@@ -138,7 +138,8 @@ func (r *Root) handleDrag(ev input.Event) (handled, redraw, ok bool) {
 		if n := r.top(ev.Pos).draggableAt(ev.Pos); n != nil && !tracksPointer(r.hit(ev.Pos), n) {
 			d.src, d.data, d.start = n.key, n.ext.dragData, ev.Pos
 			d.out, d.paths, d.text, d.end = n.ext.dragOut, slices.Clone(n.ext.outPaths), n.ext.outText, n.ext.outEnd
-			d.offset = geom.Point{X: ev.Pos.X - n.frame.X, Y: ev.Pos.Y - n.frame.Y}
+			f := n.Frame()
+			d.offset = geom.Point{X: ev.Pos.X - f.X, Y: ev.Pos.Y - f.Y}
 		}
 	case input.MouseMove:
 		if d.src == "" || d.away {
@@ -244,7 +245,8 @@ func (r *Root) handOff() bool {
 	if !ok || n == nil || r.scale <= 0 {
 		return false
 	}
-	frame := geom.Rect{X: r.pointer.X - d.offset.X, Y: r.pointer.Y - d.offset.Y, W: n.frame.W, H: n.frame.H}
+	f := n.Frame()
+	frame := geom.Rect{X: r.pointer.X - d.offset.X, Y: r.pointer.Y - d.offset.Y, W: f.W, H: f.H}
 	img := r.snapshot(n)
 	// Whatever the answer, ask only once per drag.
 	d.out = false
@@ -262,35 +264,42 @@ func (r *Root) handOff() bool {
 
 // snapshot paints n alone on a transparent canvas the size of its frame.
 func (r *Root) snapshot(n *Node) *gfx.Canvas {
-	w, h := int(n.frame.W*r.scale+0.5), int(n.frame.H*r.scale+0.5)
+	f := n.Frame()
+	w, h := int(f.W*r.scale+0.5), int(f.H*r.scale+0.5)
 	if w <= 0 || h <= 0 {
 		return nil
 	}
 	c := gfx.NewCanvas(w, h, r.scale)
-	r.paintAt(c, n, geom.Rect{W: n.frame.W, H: n.frame.H})
+	r.paintAt(c, n, geom.Rect{W: f.W, H: f.H})
 	return c
 }
 
-// paintAt paints n as if laid out at frame, then puts it back.
+// paintAt paints n as if shown at frame, in the points of the window, then puts
+// it back.
 func (r *Root) paintAt(c *gfx.Canvas, n *Node, frame geom.Rect) {
 	orig := n.frame
 	back := func(f geom.Rect) geom.Rect {
 		return geom.Rect{X: f.X - n.offset.X, Y: f.Y - n.offset.Y, W: f.W, H: f.H}
 	}
-	n.place(back(frame), r.scroll)
+	was, scale := space, c.Scale
+	space = n.shown()
+	c.Scale *= space
+	n.place(back(n.inner(frame)), r.scroll)
 	n.Paint(c)
 	n.place(back(orig), r.scroll)
+	space, c.Scale = was, scale
 }
 
-func (r *Root) dropAt(d Drop) *Node { return r.top(d.At).dropTarget(d) }
+func (r *Root) dropAt(d Drop) *Node { return r.top(d.At).dropTarget(d, d.At) }
 
-func (n *Node) dropTarget(d Drop) *Node {
-	inside := n.frame.Contains(d.At)
+func (n *Node) dropTarget(d Drop, p geom.Point) *Node {
+	inside := n.frame.Contains(p)
 	if n.clip && !inside {
 		return nil
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if t := n.children[i].dropTarget(d); t != nil {
+		if t := n.children[i].dropTarget(d, in); t != nil {
 			return t
 		}
 	}
@@ -304,7 +313,7 @@ func (n *Node) dropTarget(d Drop) *Node {
 // the pointer itself, as a slider or text field does, so the press is not
 // the start of a drag.
 func tracksPointer(hit, n *Node) bool {
-	return hit != nil && hit != n && hit.ext != nil && (hit.ext.onDrag != nil || hit.ext.onPointer != nil || hit.ext.field != nil)
+	return hit != nil && hit != n && hit.ext != nil && (hit.ext.onDrag != nil || hit.ext.onPointer != nil || hit.ext.field != nil || hit.ext.board != nil)
 }
 
 func (n *Node) draggableAt(p geom.Point) *Node {
@@ -312,8 +321,9 @@ func (n *Node) draggableAt(p geom.Point) *Node {
 	if n.clip && !inside {
 		return nil
 	}
+	in := n.inward(p)
 	for i := len(n.children) - 1; i >= 0; i-- {
-		if t := n.children[i].draggableAt(p); t != nil {
+		if t := n.children[i].draggableAt(in); t != nil {
 			return t
 		}
 	}
@@ -332,7 +342,8 @@ func (r *Root) paintDrag(c *gfx.Canvas) {
 	if n == nil {
 		return
 	}
-	at := geom.Rect{X: r.pointer.X - d.offset.X, Y: r.pointer.Y - d.offset.Y, W: n.frame.W, H: n.frame.H}
-	c.FillShadow(geom.Rect{X: at.X, Y: at.Y + 6, W: at.W, H: at.H}, n.radius, 18, r.Theme().Color.Shadow)
+	f := n.Frame()
+	at := geom.Rect{X: r.pointer.X - d.offset.X, Y: r.pointer.Y - d.offset.Y, W: f.W, H: f.H}
+	c.FillShadow(geom.Rect{X: at.X, Y: at.Y + 6, W: at.W, H: at.H}, n.radius*n.shown(), 18, r.Theme().Color.Shadow)
 	r.paintAt(c, n, at)
 }

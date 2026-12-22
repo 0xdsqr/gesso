@@ -117,7 +117,7 @@ func (r *Root) AccessTree() *access.Tree {
 		}
 		at.id = Mix(^uint64(fnvOffset), uint64(i+1))
 		if l.modal && accessRole(l.node) == access.Auto {
-			e := access.Element{Info: access.Info{Role: access.Dialog}, Frame: l.node.frame}
+			e := access.Element{Info: access.Info{Role: access.Dialog}, Frame: l.node.Frame()}
 			in := at
 			in.parent = int32(r.element(l.node, e, at))
 			r.describe(l.node, in)
@@ -262,7 +262,7 @@ func (r *Root) describe(n *Node, at spot) {
 		r.describeChildren(n, at)
 		return
 	}
-	e := access.Element{Frame: n.frame}
+	e := access.Element{Frame: n.Frame()}
 	if n.ext != nil {
 		if n.ext.access != nil {
 			e.Info = *n.ext.access
@@ -276,7 +276,7 @@ func (r *Root) describe(n *Node, at spot) {
 	switch {
 	case role == access.TextField:
 		if f := n.ownField(); f != nil {
-			e.Edit = fieldText{f.ext.field, f.frame}
+			e.Edit = fieldText{f.ext.field, f}
 			if !n.focus {
 				e.State |= access.Disabled
 				disabled = true
@@ -324,7 +324,12 @@ func (r *Root) describe(n *Node, at spot) {
 // inside returns the spot for what is in n.
 func (r *Root) inside(n *Node, at spot) spot {
 	if n.clip {
-		at.clip = at.clip.Intersect(n.frame)
+		at.clip = at.clip.Intersect(n.Frame())
+	}
+	if n.board() != nil {
+		a := &r.access
+		a.scopes = append(a.scopes, scope{n, 0, at.scope})
+		at.scope = int32(len(a.scopes) - 1)
 	}
 	if n.scroll && n.key != "" {
 		a := &r.access
@@ -491,10 +496,16 @@ func (r *Root) revealElement(i int) {
 	f := a.tree.Elements[i].Frame
 	for s := a.in[i]; s >= 0; s = a.scopes[s].up {
 		sc := a.scopes[s]
-		f.Y -= float32(r.scroll[sc.n.key] - sc.off)
+		if sc.n.board() != nil {
+			r.revealIn([]*Node{sc.n}, f)
+			f = sc.n.Frame()
+			continue
+		}
+		z := sc.n.shown()
+		f.Y -= float32(r.scroll[sc.n.key]-sc.off) * z
 		was := r.scroll[sc.n.key]
 		r.scrollTo(sc.n, f)
-		f.Y -= float32(r.scroll[sc.n.key] - was)
+		f.Y -= float32(r.scroll[sc.n.key]-was) * z
 	}
 }
 
@@ -514,10 +525,10 @@ func (n *Node) insert(s string) bool {
 	return n.ext.onKey(ev)
 }
 
-// fieldText is the text of a field drawn at frame.
+// fieldText is the text of a field drawn by the node at.
 type fieldText struct {
-	f     *TextField
-	frame geom.Rect
+	f  *TextField
+	at *Node
 }
 
 func (t fieldText) ready() bool {
@@ -532,12 +543,17 @@ func (t fieldText) String() string {
 	return string(t.f.text)
 }
 
-func (t fieldText) Version() uint64        { return Mix(Mix(t.f.id, uint64(t.f.rev)), uint64(t.f.mask)) }
-func (t fieldText) Selection() (int, int)  { return t.f.Selection() }
-func (t fieldText) Placeholder() string    { return t.f.placeholder }
-func (t fieldText) Secret() bool           { return t.f.mask != 0 }
-func (t fieldText) Multiline() bool        { return t.f.Multiline }
-func (t fieldText) Index(p geom.Point) int { t.f.sync(); i, _ := t.f.indexAt(p); return i }
+func (t fieldText) Version() uint64       { return Mix(Mix(t.f.id, uint64(t.f.rev)), uint64(t.f.mask)) }
+func (t fieldText) Selection() (int, int) { return t.f.Selection() }
+func (t fieldText) Placeholder() string   { return t.f.placeholder }
+func (t fieldText) Secret() bool          { return t.f.mask != 0 }
+func (t fieldText) Multiline() bool       { return t.f.Multiline }
+func (t fieldText) Index(p geom.Point) int {
+	t.f.sync()
+	i, _ := t.f.indexAt(t.at.innerPoint(p))
+	return i
+}
+
 func (t fieldText) Lines() int {
 	if !t.ready() || !t.f.Multiline {
 		return 1
@@ -564,18 +580,20 @@ func (t fieldText) LineOf(i int) int {
 	return t.f.caretLine(i)
 }
 
-func (t fieldText) Bounds(from, to int) geom.Rect {
+func (t fieldText) Bounds(from, to int) geom.Rect { return t.at.outer(t.bounds(from, to)) }
+
+func (t fieldText) bounds(from, to int) geom.Rect {
 	if !t.ready() {
-		return t.frame
+		return t.at.frame
 	}
 	f := t.f
 	from, to = min(max(from, 0), len(f.text)), min(max(to, 0), len(f.text))
 	line := func(l int, x0, x1 float32) geom.Rect {
 		if f.Multiline {
-			return geom.Rect{X: t.frame.X + x0, Y: t.frame.Y + float32(l)*f.lineH, W: x1 - x0, H: f.lineH}
+			return geom.Rect{X: t.at.frame.X + x0, Y: t.at.frame.Y + float32(l)*f.lineH, W: x1 - x0, H: f.lineH}
 		}
 		h := f.face.Metrics().LineHeight
-		return geom.Rect{X: t.frame.X - f.scrollX + x0, Y: t.frame.Y + (t.frame.H-h)/2, W: x1 - x0, H: h}
+		return geom.Rect{X: t.at.frame.X - f.scrollX + x0, Y: t.at.frame.Y + (t.at.frame.H-h)/2, W: x1 - x0, H: h}
 	}
 	if from >= to {
 		l := t.LineOf(from)

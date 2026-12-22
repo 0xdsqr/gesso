@@ -121,7 +121,7 @@ func (r *Root) placeLayer(q overlayReq) {
 		if n == nil {
 			return
 		}
-		anchor = n.frame
+		anchor = n.Frame()
 	}
 	n := q.build()
 	if n == nil {
@@ -193,7 +193,7 @@ func (r *Root) placeTooltip() {
 	t := r.Theme()
 	tip := n.ext.tooltip
 	r.placeLayer(overlayReq{
-		o: Overlay{At: n.frame, Place: BelowCenter, Gap: 6},
+		o: Overlay{At: n.Frame(), Place: BelowCenter, Gap: 6},
 		build: func() *Node {
 			return Row(Label(tip, t.Type.Small, t.Color.Text)).H(24).Pad(geom.Sym(0, t.Space.S)).Align(Center).
 				Radius(t.Radius.M).Bg(t.Color.Raised).Border(1, t.Color.Border).Shadow(t.Color.Shadow, 10, 3)
