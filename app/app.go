@@ -51,6 +51,10 @@ type Options struct {
 	// Theme returns the theme for a light or dark appearance. The default
 	// is [theme.For] with the system fonts.
 	Theme func(dark bool) *theme.Theme
+	// Window, if set, may change anything about how the window is opened, as
+	// to hear when it goes full screen. Call the functions already there from
+	// any that take their place.
+	Window func(w *platform.WindowOptions)
 	// Ready, if set, is called once the window is open, as when focusing a
 	// field or keeping the window for its dialogs.
 	Ready func(w *platform.Window)
@@ -95,14 +99,18 @@ func Run(root *ui.Root, o Options) error {
 		Ready: func() {
 			t := root.Theme()
 			root.SetClipboard(ui.Clipboard{Get: platform.ClipboardText, Set: platform.SetClipboardText})
-			win = platform.OpenWindow(platform.WindowOptions{
+			w := platform.WindowOptions{
 				Title: o.Title, Width: o.Width, Height: o.Height, MinWidth: o.MinWidth, MinHeight: o.MinHeight,
 				TallTitleBar: o.TallTitleBar, Background: t.Color.Window, Light: !t.Dark,
 				Draw:      root.Draw,
 				Event:     func(ev input.Event) bool { return root.Dispatch(ev, win) },
 				TextInput: root.TextInput,
 				Closed:    platform.Quit,
-			})
+			}
+			if o.Window != nil {
+				o.Window(&w)
+			}
+			win = platform.OpenWindow(w)
 			if o.Ready != nil {
 				o.Ready(win)
 			}
