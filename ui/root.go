@@ -143,7 +143,7 @@ func (r *Root) Draw(c *gfx.Canvas) {
 	for _, dirty := range r.damaged(c) {
 		c.Damage = union(c.Damage, dirty)
 		c.PushClip(dirty)
-		c.FillRect(dirty, r.background())
+		c.FillRoundRectAround(dirty, 0, r.background(), hidden([]*Node{r.tree}, dirty, c.Scale))
 		r.tree.Paint(c)
 		r.paintFocus(c, r.tree)
 		for _, l := range r.layers {

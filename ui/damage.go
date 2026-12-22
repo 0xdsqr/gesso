@@ -169,6 +169,9 @@ func (n *Node) record(d *damage, out []mark, clip geom.Rect) []mark {
 		if n.ext != nil && n.ext.bitmap != nil {
 			d.changes(n, clip)
 		}
+		if n.ext != nil && n.ext.parts != nil {
+			out = n.ext.parts(out, n.frame, clip)
+		}
 	}
 	if n.clip {
 		clip = clip.Intersect(n.frame)

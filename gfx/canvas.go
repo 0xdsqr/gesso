@@ -125,10 +125,17 @@ func (c *Canvas) FillRect(r geom.Rect, col Color) {
 
 // FillRoundRect fills r with corners rounded to radius.
 func (c *Canvas) FillRoundRect(r geom.Rect, radius float32, col Color) {
+	c.FillRoundRectAround(r, radius, col, geom.Rect{})
+}
+
+// FillRoundRectAround is [Canvas.FillRoundRect] for when hole is about to be
+// painted over with something opaque: it may leave pixels wholly inside hole
+// as they are, to save time.
+func (c *Canvas) FillRoundRectAround(r geom.Rect, radius float32, col Color, hole geom.Rect) {
 	if col.A == 0 || r.Empty() {
 		return
 	}
-	c.roundRect(c.toPx(r), radius*c.Scale, -1, col)
+	c.roundRect(c.toPx(r), radius*c.Scale, -1, col, c.within(hole))
 }
 
 // StrokeRoundRect draws a line width points wide just inside the edge of r,
@@ -137,7 +144,7 @@ func (c *Canvas) StrokeRoundRect(r geom.Rect, radius, width float32, col Color) 
 	if col.A == 0 || r.Empty() || width <= 0 {
 		return
 	}
-	c.roundRect(c.toPx(r), radius*c.Scale, width*c.Scale, col)
+	c.roundRect(c.toPx(r), radius*c.Scale, width*c.Scale, col, pxRect{})
 }
 
 // BlendMask paints col through an 8-bit coverage mask of mw by mh pixels,
@@ -208,7 +215,21 @@ func (c *Canvas) toPx(r geom.Rect) geom.Rect {
 	return geom.Rect{X: r.X * s, Y: r.Y * s, W: r.W * s, H: r.H * s}
 }
 
-func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
+// within returns the pixels of the clip that are wholly inside r.
+func (c *Canvas) within(r geom.Rect) pxRect {
+	p := c.toPx(r)
+	x0 := pxClamp(math.Ceil(float64(p.X)), c.clip.x0, c.clip.x1)
+	y0 := pxClamp(math.Ceil(float64(p.Y)), c.clip.y0, c.clip.y1)
+	return pxRect{
+		x0, y0,
+		pxClamp(math.Floor(float64(p.X)+float64(p.W)), x0, c.clip.x1),
+		pxClamp(math.Floor(float64(p.Y)+float64(p.H)), y0, c.clip.y1),
+	}
+}
+
+// roundRect fills a rounded rectangle in pixels, or strokes it if stroke is
+// positive. It may leave out pixels inside hole.
+func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color, hole pxRect) {
 	if !(radius > 0) {
 		radius = 0
 	}
@@ -336,7 +357,7 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 			py--
 			continue
 		}
-		c.paintRows(spans[:n], fy0, fy1, col)
+		c.paintRows(spans[:n], fy0, fy1, col, hole)
 		py = fy1 - 1
 	}
 }
@@ -373,8 +394,8 @@ func (s rowSpan) paint(row []byte, col Color) {
 }
 
 // paintRows draws the same spans, which do not overlap, in each of the rows
-// from y0 to y1.
-func (c *Canvas) paintRows(spans []rowSpan, y0, y1 int, col Color) {
+// from y0 to y1, leaving the hole out of the body.
+func (c *Canvas) paintRows(spans []rowSpan, y0, y1 int, col Color, hole pxRect) {
 	if col.A == 255 {
 		// Edges on whole pixels are as solid as the body, so draw them with it.
 		slices.SortFunc(spans, func(a, b rowSpan) int { return a.x0 - b.x0 })
@@ -391,15 +412,33 @@ func (c *Canvas) paintRows(spans []rowSpan, y0, y1 int, col Color) {
 		spans = spans[:n]
 	}
 	for _, s := range spans {
-		first := c.Pix[y0*c.Stride:]
-		s.paint(first, col)
-		for y := y0 + 1; y < y1; y++ {
-			row := c.Pix[y*c.Stride:]
-			if s.body && col.A == 255 {
-				copy(row[s.x0*4:s.x1*4], first[s.x0*4:s.x1*4])
-			} else {
-				s.paint(row, col)
-			}
+		h0, h1 := max(hole.y0, y0), min(hole.y1, y1)
+		if !s.body || h0 >= h1 || hole.x0 >= s.x1 || hole.x1 <= s.x0 {
+			c.paintSpan(s, y0, y1, col)
+			continue
+		}
+		left, right := s, s
+		left.x1, right.x0 = max(hole.x0, s.x0), min(hole.x1, s.x1)
+		c.paintSpan(s, y0, h0, col)
+		c.paintSpan(left, h0, h1, col)
+		c.paintSpan(right, h0, h1, col)
+		c.paintSpan(s, h1, y1, col)
+	}
+}
+
+// paintSpan draws s in each of the rows from y0 to y1.
+func (c *Canvas) paintSpan(s rowSpan, y0, y1 int, col Color) {
+	if s.x0 >= s.x1 || y0 >= y1 {
+		return
+	}
+	first := c.Pix[y0*c.Stride:]
+	s.paint(first, col)
+	for y := y0 + 1; y < y1; y++ {
+		row := c.Pix[y*c.Stride:]
+		if s.body && col.A == 255 {
+			copy(row[s.x0*4:s.x1*4], first[s.x0*4:s.x1*4])
+		} else {
+			s.paint(row, col)
 		}
 	}
 }
@@ -562,11 +601,8 @@ func (c *Canvas) FillShadowAround(r geom.Rect, radius, blur float32, col Color, 
 		}
 		return
 	}
-	hp := c.toPx(hole)
-	hx0 := pxClamp(math.Ceil(float64(hp.X)), c.clip.x0, c.clip.x1)
-	hy0 := pxClamp(math.Ceil(float64(hp.Y)), c.clip.y0, c.clip.y1)
-	hx1 := pxClamp(math.Floor(float64(hp.X)+float64(hp.W)), c.clip.x0, c.clip.x1)
-	hy1 := pxClamp(math.Floor(float64(hp.Y)+float64(hp.H)), c.clip.y0, c.clip.y1)
+	h := c.within(hole)
+	hx0, hy0, hx1, hy1 := h.x0, h.y0, h.x1, h.y1
 	p := c.toPx(r)
 	if !(radius > 0) {
 		radius = 0

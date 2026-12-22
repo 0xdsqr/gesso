@@ -744,13 +744,17 @@ func (f *TextField) prepare(face *text.Face, mask rune) {
 }
 
 func (f *TextField) version(st TextFieldStyle, placeholder string, focused bool) uint64 {
+	h := Mix(uint64(f.rev), uint64(f.cursor)<<32|uint64(f.anchor))
+	h = Mix(h, uint64(f.markAt)<<32|uint64(f.markLen))
+	return Mix(h, f.styleVersion(st, placeholder, focused))
+}
+
+// styleVersion is the part of version that is not about the text.
+func (f *TextField) styleVersion(st TextFieldStyle, placeholder string, focused bool) uint64 {
 	if f.id == 0 {
 		f.id = fieldIDs.Add(1)
 	}
-	h := Mix(Mix(f.id, uint64(f.rev)), uint64(f.cursor)<<32|uint64(f.anchor))
-	h = Mix(h, uint64(f.markAt)<<32|uint64(f.markLen))
-	h = Mix(h, uint64(f.endAt)<<32|uint64(f.endRev))
-	h = Mix(h, uint64(uintptrOf(st.Face))|uint64(st.Mask)<<48)
+	h := Mix(f.id, uint64(uintptrOf(st.Face))|uint64(st.Mask)<<48)
 	if focused {
 		h = Mix(h, 1)
 	}
@@ -876,7 +880,7 @@ func wrapArea(txt []rune, carets []float32, width float32, out []span) []span {
 // or less takes the width from layout.
 func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool, width, lineHeight float32, minLines int) *Node {
 	f.lineH = lineHeight
-	ver := MixFloat(Mix(f.version(st, placeholder, focused), uint64(minLines)), lineHeight)
+	ver := MixFloat(Mix(f.styleVersion(st, placeholder, focused), uint64(minLines)), lineHeight)
 	node := Draw(func(c *gfx.Canvas, r geom.Rect) {
 		f.rect = r
 		f.wrap(st.Face, st.Mask, r.W)
@@ -920,6 +924,9 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 			}
 		}
 	}).Cursor(input.CursorText).Version(ver).textInput(f)
+	node.extra().parts = func(out []mark, frame, clip geom.Rect) []mark {
+		return f.lineMarks(out, st, frame, clip, focused)
+	}
 	height := func(w float32) float32 {
 		f.wrap(st.Face, st.Mask, w)
 		return float32(max(len(f.lines), minLines)) * lineHeight
@@ -928,6 +935,49 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 		return node.W(width).H(height(width))
 	}
 	return node.HeightFor(height)
+}
+
+// lineMarks adds a mark for each line of an area in view, so that an edit
+// repaints the lines it changed and not the whole text.
+func (f *TextField) lineMarks(out []mark, st TextFieldStyle, frame, clip geom.Rect, focused bool) []mark {
+	f.wrap(st.Face, st.Mask, frame.W)
+	if !(f.lineH >= 1) {
+		h := Mix(uint64(f.rev), uint64(f.cursor)<<32|uint64(f.anchor))
+		h = Mix(h, uint64(f.endAt)<<32|uint64(f.endRev))
+		return append(out, mark{r: frame.Intersect(clip), h: Mix(h, uint64(f.markLen))})
+	}
+	lo, hi := f.Selection()
+	caret := f.caretLine(f.cursor)
+	// Tall letters may reach into the lines above and below.
+	over := f.lineH/2 + damageMargin
+	first := max(int((clip.Y-over-frame.Y)/f.lineH), 0)
+	for i := first; i < len(f.lines); i++ {
+		sp := f.lines[i]
+		r := geom.Rect{X: frame.X, Y: frame.Y + float32(i)*f.lineH, W: frame.W, H: f.lineH}
+		r = r.Inset(geom.Sym(-over, -damageMargin))
+		if r.Y > clip.MaxY() {
+			break
+		}
+		base := f.carets[sp.start]
+		h := MixString(Mix(fnvOffset, uint64(i)), f.shown[f.lineBytes[i].start:f.lineBytes[i].end])
+		if focused && lo != hi && lo <= sp.end && hi >= sp.start {
+			h = MixFloat(Mix(h, 1), f.carets[max(lo, sp.start)]-base)
+			h = MixFloat(h, f.carets[min(hi, sp.end)]-base)
+			if hi > sp.end {
+				h = Mix(h, 2)
+			}
+		}
+		if f.markLen > 0 {
+			if a, b := max(f.markAt, sp.start), min(f.markAt+f.markLen, sp.end); a < b {
+				h = MixFloat(MixFloat(Mix(h, 3), f.carets[a]-base), f.carets[b]-base)
+			}
+		}
+		if i == caret {
+			h = MixFloat(Mix(h, 4), f.carets[f.cursor]-base)
+		}
+		out = append(out, mark{r: r.Intersect(clip), h: h})
+	}
+	return out
 }
 
 func (n *Node) textInput(f *TextField) *Node {

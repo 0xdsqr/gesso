@@ -236,12 +236,15 @@ type nodeExt struct {
 	onDrop     func(d Drop)
 	version    uint64
 	versioned  bool
-	field      *TextField
-	bitmap     *gfx.Bitmap
-	fit        Fit
-	onKey      func(input.Event) bool
-	onRawKey   func(input.Event) bool
-	shortcuts  []shortcut
+	// parts marks the parts of a drawing that change on their own, which the
+	// version then leaves out.
+	parts     func(out []mark, frame, clip geom.Rect) []mark
+	field     *TextField
+	bitmap    *gfx.Bitmap
+	fit       Fit
+	onKey     func(input.Event) bool
+	onRawKey  func(input.Event) bool
+	shortcuts []shortcut
 }
 
 type shortcut struct {

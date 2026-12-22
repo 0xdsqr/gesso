@@ -46,7 +46,11 @@ func (n *Node) paintSelf(c *gfx.Canvas) {
 		c.FillShadowAround(f, n.radius, n.ext.shadowBlur, n.ext.shadow, hole)
 	}
 	if n.bg.A > 0 {
-		c.FillRoundRect(n.frame, n.radius, n.bg)
+		var hole geom.Rect
+		if len(n.children) > 0 {
+			hole = hidden(n.children, n.frame.Intersect(c.ClipRect()), c.Scale)
+		}
+		c.FillRoundRectAround(n.frame, n.radius, n.bg, hole)
 	}
 	if n.draw != nil {
 		c.PushClip(n.frame.Inset(geom.All(-damageMargin)))
@@ -59,6 +63,34 @@ func (n *Node) paintSelf(c *gfx.Canvas) {
 	case n.face != nil && n.label != "":
 		n.paintLabel(c)
 	}
+}
+
+// minHidden is the area, in square points, below which looking for what
+// hides a background costs more than painting it.
+const minHidden = 10000
+
+// hidden returns the largest part of clip found that one of the nodes, or
+// something in them, paints with a solid background. What is under it need
+// not be painted.
+func hidden(nodes []*Node, clip geom.Rect, scale float32) geom.Rect {
+	var best geom.Rect
+	for _, n := range nodes {
+		vis := n.frame.Intersect(clip)
+		if !(area(vis) > max(area(best), minHidden)) {
+			continue
+		}
+		var r geom.Rect
+		if n.bg.A == 255 {
+			// Clear of the corners, and of edges that fall between pixels.
+			r = n.frame.Inset(geom.All(n.radius*0.3 + 1/scale)).Intersect(clip)
+		} else {
+			r = hidden(n.children, vis, scale)
+		}
+		if area(r) > area(best) {
+			best = r
+		}
+	}
+	return best
 }
 
 func (n *Node) paintLabel(c *gfx.Canvas) {
