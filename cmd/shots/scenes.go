@@ -185,13 +185,15 @@ func textScene(cx *ui.Ctx) *ui.Node {
 // scripts draws text in several writing systems and colour emoji,
 // including skin tones, flags and joined sequences. Characters missing
 // from the UI font come from system fonts, loaded the first time they are
-// needed. Scripts that need shaping, such as Arabic, Hebrew, Thai and
-// Devanagari, wait on the text shaping work in docs/features.md.
+// needed. Arabic letters join and run from right to left, and Hebrew, Thai and
+// Indic letters stack with their marks.
 func scripts(cx *ui.Ctx) *ui.Node {
 	t, c := cx.Theme(), cx.Theme().Color
 	lines := []string{
 		"Hello · Grüß Gott · Здравствуйте · Γειά σου",
 		"你好 · こんにちは · 안녕하세요 · 再见 · さようなら",
+		"السلام عليكم · שָׁלוֹם · สวัสดี",
+		"नमस्ते · নমস্কার · வணக்கம் · నమస్కారం",
 		"∑ ∫ √ ≠ ∞ · → ⇒ ↩ · ⌘ ⌥ ⇧ ⌃ · ½ ¾ · € £ ¥",
 		"👋🏽 👍🏿 🇯🇵 🇧🇷 👨‍👩‍👧 ❤️‍🔥 🧑🏻‍💻 🎉",
 	}

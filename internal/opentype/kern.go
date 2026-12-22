@@ -183,38 +183,41 @@ func pairAdjust(t table, a, b int) (int, bool) {
 	if index < 0 {
 		return 0, false
 	}
+	rec, format, _, ok := pairRecord(t, index, a, b)
 	// A value record holds the fields its format has bits for, in order; the
 	// one for the advance of the first glyph is the third.
 	const xAdvance = 1 << 2
-	format1, format2 := t.u16(4), t.u16(6)
-	size1, size2 := 2*bits.OnesCount(uint(format1)), 2*bits.OnesCount(uint(format2))
-	at := 2 * bits.OnesCount(uint(format1&(xAdvance-1)))
-	value := func(rec table) int {
-		if format1&xAdvance == 0 {
-			return 0
-		}
-		return rec.i16(at)
+	if !ok || format&xAdvance == 0 {
+		return 0, ok
 	}
+	return rec.i16(2 * bits.OnesCount(uint(format&(xAdvance-1)))), true
+}
+
+// pairRecord finds the value records for glyphs a, whose place in the
+// subtable's coverage is index, and b, and their formats.
+func pairRecord(t table, index, a, b int) (rec table, format1, format2 int, ok bool) {
+	format1, format2 = t.u16(4), t.u16(6)
+	size1, size2 := 2*bits.OnesCount(uint(format1)), 2*bits.OnesCount(uint(format2))
 	switch t.u16(0) {
 	case 1: // a list of second glyphs for each first one
 		if index >= t.u16(8) {
-			return 0, false
+			break
 		}
 		set := t.from(t.u16(10 + 2*index))
 		size := 2 + size1 + size2
 		n := set.count(set.u16(0), 2, size)
 		i := search(n, func(i int) bool { return set.u16(2+size*i) >= b })
 		if i < n && set.u16(2+size*i) == b {
-			return value(set.from(2 + size*i + 2)), true
+			return set.from(2 + size*i + 2), format1, format2, true
 		}
 	case 2: // a matrix of classes of glyphs
 		n1, n2 := t.u16(12), t.u16(14)
 		c1, c2 := class(t.from(t.u16(8)), a), class(t.from(t.u16(10)), b)
 		if c1 < n1 && c2 < n2 {
-			return value(t.from(16 + (c1*n2+c2)*(size1+size2))), true
+			return t.from(16 + (c1*n2+c2)*(size1+size2)), format1, format2, true
 		}
 	}
-	return 0, false
+	return nil, 0, 0, false
 }
 
 // coverage returns the place of glyph g in a coverage table, or -1.

@@ -10,7 +10,7 @@ buildGoModule {
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.fileFilter (
-      file: file.hasExt "go" || file.hasExt "s" || file.name == "go.mod"
+      file: file.hasExt "go" || file.hasExt "s" || file.name == "go.mod" || file.name == "bidi.txt"
     ) ../.;
   };
 

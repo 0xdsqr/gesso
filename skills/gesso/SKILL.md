@@ -111,5 +111,5 @@ The library is built to be fast on the CPU; keep it that way:
 
 - A node without a key can't be hovered, clicked or focused.
 - `Label` is one line, truncated with an ellipsis; `Text` wraps; `.Pre()` keeps spaces.
-- Arabic, Hebrew, Thai and Indic scripts are not shaped yet (see `docs/features.md`).
+- Text is shaped, also from right to left, in labels and fields. It is not aligned to the right by itself. Khmer, Myanmar, Malayalam and Sinhala are not reordered yet.
 - On macOS the program must run on the main goroutine; `app.Run` and `platform.Run` block until quit. Use `platform.Post(fn)` to get back to it from other goroutines, then `win.Invalidate()`.

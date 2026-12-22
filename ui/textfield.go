@@ -63,8 +63,10 @@ type TextField struct {
 	mask      rune
 	shownRev  uint32
 	shown     string
-	buf       []byte // for encode
-	carets    []float32
+	buf       []byte    // for encode
+	carets    []float32 // how wide the text before each rune is
+	mixed     bool      // some of the text runs from right to left
+	seen      []seenLine
 	wrapW     float32
 	wrapRev   uint32
 	wrapFace  *text.Face
@@ -86,6 +88,12 @@ type TextField struct {
 	// and endRev remember.
 	endAt  int
 	endRev uint32
+
+	// The same for a caret where the direction changes. It is seen before the
+	// character after it, or if trailAt is one more than its place, after the
+	// one before it.
+	trailAt  int
+	trailRev uint32
 }
 
 var fieldIDs atomic.Uint64
@@ -277,6 +285,9 @@ func (f *TextField) edit(kind editKind, lo, hi int, ins []rune) bool {
 	f.text = slices.Replace(f.text, lo, hi, ins...)
 	f.cursor = lo + len(ins)
 	f.anchor = f.cursor
+	if len(ins) > 0 {
+		f.trailAt, f.trailRev = f.cursor+1, f.rev+1
+	}
 	f.undo[len(f.undo)-1].after = [2]int{f.anchor, f.cursor}
 	f.rev++
 	return true
@@ -413,6 +424,27 @@ func (f *TextField) move(k input.Key, cmd, opt, shift bool, goal float32, hasGoa
 	lo, hi := f.Selection()
 	collapse := lo != hi && !shift
 	to := f.cursor
+	trail := false
+	if f.mixed && f.hasCarets && (k == input.KeyArrowLeft || k == input.KeyArrowRight) {
+		if !cmd && !opt {
+			to, trail = f.sideways(k == input.KeyArrowRight, collapse)
+			f.trailAt = 0
+			if trail {
+				f.trailAt, f.trailRev = to+1, f.rev
+			}
+			f.cursor = to
+			if !shift {
+				f.anchor = to
+			}
+			f.coalesce = editNone
+			return
+		}
+		if f.look(f.caretLine(f.cursor)).right {
+			// Lines start on the right.
+			k = input.KeyArrowLeft + input.KeyArrowRight - k
+		}
+	}
+	f.trailAt = 0
 	switch k {
 	case input.KeyArrowLeft:
 		switch {
@@ -635,7 +667,7 @@ func (f *TextField) vertical(from, dir int, goal float32, hasGoal bool) (int, fl
 	}
 	l := f.caretLine(from)
 	if !hasGoal {
-		goal = f.carets[from] - f.carets[f.lines[l].start]
+		goal = f.caretX(l, from)
 	}
 	to := l + dir
 	switch {
@@ -644,42 +676,27 @@ func (f *TextField) vertical(from, dir int, goal float32, hasGoal bool) (int, fl
 	case to >= len(f.lines):
 		return len(f.text), goal
 	}
-	sp := f.lines[to]
-	return f.snap(nearest(f.carets, sp.start, f.lineLast(to), f.carets[sp.start]+goal)), goal
+	i, _ := f.hit(to, goal)
+	return i, goal
 }
 
-func nearest(carets []float32, lo, hi int, x float32) int {
-	a, b := lo, hi
-	for a < b {
-		m := (a + b) / 2
-		if carets[m] < x {
-			a = m + 1
-		} else {
-			b = m
-		}
-	}
-	if a > lo && x-carets[a-1] < carets[a]-x {
-		return a - 1
-	}
-	return a
-}
-
-func (f *TextField) indexAt(p geom.Point) int {
+// indexAt returns the place of the caret nearest to p, and whether it belongs to
+// the character before it.
+func (f *TextField) indexAt(p geom.Point) (i int, trail bool) {
 	if !f.hasCarets {
-		return f.cursor
+		return f.cursor, false
 	}
 	if !f.Multiline {
-		return f.snap(nearest(f.carets, 0, len(f.text), p.X-f.rect.X+f.scrollX))
+		return f.hit(0, p.X-f.rect.X+f.scrollX)
 	}
 	if len(f.lines) == 0 || f.lineH <= 0 {
-		return 0
+		return 0, false
 	}
 	l := min(max(int((p.Y-f.rect.Y)/f.lineH), 0), len(f.lines)-1)
 	if p.Y < f.rect.Y {
-		return 0
+		return 0, false
 	}
-	sp := f.lines[l]
-	return f.snap(nearest(f.carets, sp.start, f.lineLast(l), p.X-f.rect.X+f.carets[sp.start]))
+	return f.hit(l, p.X-f.rect.X)
 }
 
 // Pointer applies a press, drag or release: a click places the caret, a drag
@@ -689,7 +706,11 @@ func (f *TextField) Pointer(ev input.Event) bool {
 	f.sync()
 	switch ev.Kind {
 	case input.MouseDown:
-		i := f.indexAt(ev.Pos)
+		i, trail := f.indexAt(ev.Pos)
+		f.trailAt = 0
+		if trail {
+			f.trailAt, f.trailRev = i+1, f.rev
+		}
 		f.hasGoal, f.coalesce = false, editNone
 		switch {
 		case ev.Mods&input.Shift != 0:
@@ -709,7 +730,7 @@ func (f *TextField) Pointer(ev input.Event) bool {
 		}
 		return true
 	case input.MouseMove:
-		i := f.indexAt(ev.Pos)
+		i, _ := f.indexAt(ev.Pos)
 		lo, hi := i, i
 		switch f.unit {
 		case 2:
@@ -754,13 +775,16 @@ func (f *TextField) prepare(face *text.Face, mask rune) {
 	if mask != 0 {
 		f.shown = strings.Repeat(string(mask), len(f.text))
 	}
-	f.carets = face.Carets(f.shown, f.carets)
+	f.carets = face.Advances(f.shown, f.carets)
+	f.mixed, _ = text.RightToLeft(f.shown)
+	f.seen = f.seen[:0]
 	f.cursor, f.anchor = min(f.cursor, len(f.text)), min(f.anchor, len(f.text))
 }
 
 func (f *TextField) version(st TextFieldStyle, placeholder string, focused bool) uint64 {
 	h := Mix(uint64(f.rev), uint64(f.cursor)<<32|uint64(f.anchor))
 	h = Mix(h, uint64(f.markAt)<<32|uint64(f.markLen))
+	h = Mix(h, uint64(f.trailAt))
 	return Mix(h, f.styleVersion(st, placeholder, focused))
 }
 
@@ -795,7 +819,7 @@ func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *N
 			st.Face.Draw(c, placeholder, geom.Point{X: r.X, Y: y + m.Ascent}, st.Placeholder)
 		}
 		if focused {
-			cx := f.carets[f.cursor]
+			cx := f.cursorX(0)
 			if cx-f.scrollX > r.W-2 {
 				f.scrollX = cx - r.W + 2
 			}
@@ -808,18 +832,22 @@ func (f *TextField) Node(st TextFieldStyle, placeholder string, focused bool) *N
 		c.PushClip(geom.Rect{X: r.X - 1, Y: r.Y, W: r.W + 2, H: r.H})
 		lo, hi := f.Selection()
 		if focused && lo != hi {
-			c.FillRect(geom.Rect{X: x0 + f.carets[lo], Y: y, W: f.carets[hi] - f.carets[lo], H: m.LineHeight}, st.Selection)
+			for _, s := range f.spans(0, lo, hi) {
+				c.FillRect(geom.Rect{X: x0 + s.X0, Y: y, W: s.X1 - s.X0, H: m.LineHeight}, st.Selection)
+			}
 		}
 		if n > 0 {
 			st.Face.Draw(c, f.shown, geom.Point{X: x0, Y: y + m.Ascent}, st.Text)
 		}
 		if f.markLen > 0 {
-			a, b := f.carets[f.markAt], f.carets[f.markAt+f.markLen]
-			c.FillRect(geom.Rect{X: x0 + a, Y: y + m.Ascent + 2, W: b - a, H: 1}, st.Text)
+			for _, s := range f.spans(0, f.markAt, f.markAt+f.markLen) {
+				c.FillRect(geom.Rect{X: x0 + s.X0, Y: y + m.Ascent + 2, W: s.X1 - s.X0, H: 1}, st.Text)
+			}
 		}
-		f.caret = geom.Rect{X: x0 + f.carets[f.cursor], Y: y, W: 1.5, H: m.LineHeight}
+		cx := f.cursorX(0)
+		f.caret = geom.Rect{X: x0 + cx, Y: y, W: 1.5, H: m.LineHeight}
 		if focused && lo == hi {
-			c.FillRect(geom.Rect{X: x0 + f.carets[f.cursor], Y: y + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
+			c.FillRect(geom.Rect{X: x0 + cx, Y: y + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 		}
 		c.PopClip()
 	}).H(m.LineHeight).Cursor(input.CursorText).Version(ver).textInput(f)
@@ -832,6 +860,7 @@ func (f *TextField) wrap(face *text.Face, mask rune, width float32) {
 	}
 	f.wrapRev, f.wrapFace, f.wrapMask, f.wrapW = f.rev, face, mask, width
 	f.lines = wrapArea(f.text, f.carets, width, f.lines[:0])
+	f.seen = f.seen[:0]
 	f.lineBytes = f.lineBytes[:0]
 	size := func(r rune) int {
 		if mask != 0 {
@@ -912,30 +941,32 @@ func (f *TextField) AreaNode(st TextFieldStyle, placeholder string, focused bool
 			if y+lineHeight < clip.Y || y > clip.MaxY() {
 				continue
 			}
-			base := f.carets[sp.start]
 			if focused && lo != hi && lo <= sp.end && hi >= sp.start {
-				a, b := max(lo, sp.start), min(hi, sp.end)
-				w := f.carets[b] - f.carets[a]
+				spans := f.spans(i, max(lo, sp.start), min(hi, sp.end))
 				if hi > sp.end && i+1 < len(f.lines) {
-					w += 4
+					spans = f.withBreak(i, spans)
 				}
-				if w > 0 {
-					c.FillRect(geom.Rect{X: r.X + f.carets[a] - base, Y: y + off, W: w, H: m.LineHeight}, st.Selection)
+				for _, s := range spans {
+					c.FillRect(geom.Rect{X: r.X + s.X0, Y: y + off, W: s.X1 - s.X0, H: m.LineHeight}, st.Selection)
 				}
 			}
-			if lb := f.lineBytes[i]; lb.end > lb.start {
-				st.Face.Draw(c, f.shown[lb.start:lb.end], geom.Point{X: r.X, Y: y + off + m.Ascent}, st.Text)
+			if s := f.lineText(i); s != "" {
+				st.Face.Draw(c, s, geom.Point{X: r.X, Y: y + off + m.Ascent}, st.Text)
 			}
 			if f.markLen > 0 {
 				if a, b := max(f.markAt, sp.start), min(f.markAt+f.markLen, sp.end); a < b {
-					c.FillRect(geom.Rect{X: r.X + f.carets[a] - base, Y: y + off + m.Ascent + 2, W: f.carets[b] - f.carets[a], H: 1}, st.Text)
+					for _, s := range f.spans(i, a, b) {
+						c.FillRect(geom.Rect{X: r.X + s.X0, Y: y + off + m.Ascent + 2, W: s.X1 - s.X0, H: 1}, st.Text)
+					}
 				}
 			}
-			if i == caret {
-				f.caret = geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off, W: 1.5, H: m.LineHeight}
+			if i != caret {
+				continue
 			}
-			if focused && lo == hi && i == caret {
-				c.FillRect(geom.Rect{X: r.X + f.carets[f.cursor] - base, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
+			cx := f.cursorX(i)
+			f.caret = geom.Rect{X: r.X + cx, Y: y + off, W: 1.5, H: m.LineHeight}
+			if focused && lo == hi {
+				c.FillRect(geom.Rect{X: r.X + cx, Y: y + off + 1, W: 1.5, H: m.LineHeight - 2}, st.Caret)
 			}
 		}
 	}).Cursor(input.CursorText).Version(ver).textInput(f)
@@ -973,22 +1004,26 @@ func (f *TextField) lineMarks(out []mark, st TextFieldStyle, frame, clip geom.Re
 		if r.Y > clip.MaxY() {
 			break
 		}
-		base := f.carets[sp.start]
-		h := MixString(Mix(fnvOffset, uint64(i)), f.shown[f.lineBytes[i].start:f.lineBytes[i].end])
+		h := MixString(Mix(fnvOffset, uint64(i)), f.lineText(i))
 		if focused && lo != hi && lo <= sp.end && hi >= sp.start {
-			h = MixFloat(Mix(h, 1), f.carets[max(lo, sp.start)]-base)
-			h = MixFloat(h, f.carets[min(hi, sp.end)]-base)
+			h = Mix(h, 1)
+			for _, s := range f.spans(i, max(lo, sp.start), min(hi, sp.end)) {
+				h = MixFloat(MixFloat(h, s.X0), s.X1)
+			}
 			if hi > sp.end {
 				h = Mix(h, 2)
 			}
 		}
 		if f.markLen > 0 {
 			if a, b := max(f.markAt, sp.start), min(f.markAt+f.markLen, sp.end); a < b {
-				h = MixFloat(MixFloat(Mix(h, 3), f.carets[a]-base), f.carets[b]-base)
+				h = Mix(h, 3)
+				for _, s := range f.spans(i, a, b) {
+					h = MixFloat(MixFloat(h, s.X0), s.X1)
+				}
 			}
 		}
 		if i == caret {
-			h = MixFloat(Mix(h, 4), f.carets[f.cursor]-base)
+			h = MixFloat(Mix(h, 4), f.cursorX(i))
 		}
 		out = append(out, mark{r: r.Intersect(clip), h: h})
 	}

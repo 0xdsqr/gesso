@@ -41,6 +41,8 @@ type Font struct {
 	cmap   cmap
 	kern   kerning
 
+	classes, markClasses table // GDEF's kinds of glyphs
+
 	glyf, loca table // TrueType outlines
 	longLoca   bool
 	cff        *cff // or CFF ones
@@ -140,6 +142,14 @@ func Parse(data []byte, index int) (*Font, error) {
 	f.hmtx = f.Table("hmtx")
 	f.widths = min(f.hmtx.count(table(hhea).u16(34), 0, 4), f.NumGlyphs)
 	f.cmap = findCmap(f.Table("cmap"))
+	if gdef := table(f.Table("GDEF")); len(gdef) > 0 {
+		if at := gdef.u16(4); at != 0 {
+			f.classes = gdef.from(at)
+		}
+		if at := gdef.u16(10); at != 0 {
+			f.markClasses = gdef.from(at)
+		}
+	}
 	f.kern = findKerning(f.Table("GPOS"), f.Table("kern"))
 	f.glyf, f.loca = f.Table("glyf"), f.Table("loca")
 	f.longLoca = table(head).i16(50) != 0

@@ -1,10 +1,6 @@
 package text
 
-import (
-	"strings"
-
-	"github.com/0xdsqr/gesso/internal/opentype"
-)
+import "strings"
 
 type wrapKey struct {
 	s     string
@@ -24,13 +20,18 @@ const maxCachedWraps = 1024
 // break. Newlines, with or without a carriage return before them, start new
 // lines, and a word wider than width is broken between characters. The
 // result is cached and shared; do not modify it.
+//
+// A line that by itself would run in the other direction than its paragraph,
+// such as one that starts with a Latin word in Hebrew text, gets an invisible
+// mark at the start, U+200E or U+200F, that keeps it the right way.
 func (fc *Face) Wrap(s string, width float32) []string { return fc.cachedWrap(s, width, false) }
 
 // WrapPre breaks s at newlines, dropping a carriage return before each, and
 // then between characters wherever a line is wider than width, keeping all
 // spaces and tabs, as for logs and code. Tabs are kept in the lines and
-// measured and drawn to the next tab stop, as everywhere else. The result is
-// cached and shared; do not modify it.
+// measured and drawn to the next tab stop, as everywhere else. Lines may start
+// with a mark, as those of [Face.Wrap] do. The result is cached and shared; do
+// not modify it.
 func (fc *Face) WrapPre(s string, width float32) []string { return fc.cachedWrap(s, width, true) }
 
 func (fc *Face) cachedWrap(s string, width float32, pre bool) []string {
@@ -67,7 +68,7 @@ func (fc *Face) Truncate(s string, width float32, ellipsis string) string {
 	}
 	avail := width - fc.Measure(ellipsis)
 	end := 0
-	fc.walk(s, toFixed(fc.size), func(i int, _ *Face, _ opentype.GlyphID, x float32) bool {
+	fc.steps(s, func(i int, x float32) bool {
 		if x > avail {
 			return false
 		}
@@ -76,7 +77,9 @@ func (fc *Face) Truncate(s string, width float32, ellipsis string) string {
 		}
 		return true
 	})
-	t := s[:end] + ellipsis
+	short := []string{s[:end] + ellipsis}
+	keepDirection(s, short)
+	t := short[0]
 	if avail < 0 {
 		t = ""
 	}
@@ -89,6 +92,7 @@ func (fc *Face) wrap(s string, width float32) []string {
 	space := fc.Measure(" ")
 	for para := range strings.SplitSeq(s, "\n") {
 		para = strings.TrimSuffix(para, "\r")
+		whole, from := para, len(lines)
 		var line strings.Builder
 		var w float32
 		flush := func() {
@@ -136,13 +140,14 @@ func (fc *Face) wrap(s string, width float32) []string {
 			w = ww
 		}
 		flush()
+		keepDirection(whole, lines[from:])
 	}
 	return lines
 }
 
 func (fc *Face) fitPrefix(s string, width float32) int {
 	end, first := 0, 0
-	fc.walk(s, toFixed(fc.size), func(i int, _ *Face, _ opentype.GlyphID, x float32) bool {
+	fc.steps(s, func(i int, x float32) bool {
 		if i == 0 || !boundaryAt(s, i) {
 			return x <= width || first == 0
 		}
@@ -168,6 +173,7 @@ func (fc *Face) wrapPre(s string, width float32) []string {
 	var lines []string
 	for l := range strings.SplitSeq(s, "\n") {
 		l = strings.TrimSuffix(l, "\r")
+		whole, from := l, len(lines)
 		for fc.Measure(l) > width {
 			n := fc.fitPrefix(l, width)
 			if n >= len(l) {
@@ -177,6 +183,28 @@ func (fc *Face) wrapPre(s string, width float32) []string {
 			l = l[n:]
 		}
 		lines = append(lines, l)
+		keepDirection(whole, lines[from:])
 	}
 	return lines
+}
+
+// keepDirection marks those of a paragraph's lines that would otherwise run in
+// the other direction.
+func keepDirection(paragraph string, lines []string) {
+	some, whole := RightToLeft(paragraph)
+	if !some {
+		return
+	}
+	for i, l := range lines {
+		if _, right := RightToLeft(l); right != whole {
+			lines[i] = directionMark(whole) + l
+		}
+	}
+}
+
+func directionMark(right bool) string {
+	if right {
+		return "\u200F"
+	}
+	return "\u200E"
 }

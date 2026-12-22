@@ -20,6 +20,7 @@ type Font struct {
 	color    *sbixTable
 	mu       sync.Mutex
 	faces    map[faceKey]*Face
+	shaping
 }
 
 var shared struct {
@@ -164,6 +165,26 @@ func first(override string, paths []string) *Font {
 	return nil
 }
 
+// regular returns the font in the same file whose weight is nearest to
+// regular, the first if there are several.
+func regular(f *Font) *opentype.Font {
+	best, off := f.ot, 1<<16
+	for i := range opentype.Count(f.data) {
+		ot, err := opentype.Parse(f.data, i)
+		if err != nil {
+			continue
+		}
+		d := off
+		if os2 := ot.Table("OS/2"); len(os2) >= 6 {
+			d = int(os2[4])<<8 | int(os2[5]) - 400
+		}
+		if d = max(d, -d); d < off {
+			best, off = ot, d
+		}
+	}
+	return best
+}
+
 var fallbacks struct {
 	sync.Mutex
 	fonts []*Font
@@ -180,6 +201,7 @@ func fallbackFont(i int) *Font {
 	if !fallbacks.tried[i] {
 		fallbacks.tried[i] = true
 		if f, err := Load(fallbackPaths[i]); err == nil {
+			f.ot = regular(f)
 			f.shared, f.fallback = true, true
 			f.color = parseSbix(f.ot.Table("sbix"), f.ot.NumGlyphs)
 			fallbacks.fonts[i] = f

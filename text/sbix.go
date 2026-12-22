@@ -3,6 +3,7 @@ package text
 import (
 	"bytes"
 	"encoding/binary"
+	"image"
 	"image/png"
 	"sync"
 
@@ -62,17 +63,9 @@ func parseSbix(data []byte, numGlyphs int) *sbixTable {
 }
 
 func (t *sbixTable) pick(px float32) int {
-	best := -1
+	best := 0
 	for i, s := range t.strikes {
-		if float32(s.ppem) >= px && (best < 0 || s.ppem < t.strikes[best].ppem) {
-			best = i
-		}
-	}
-	if best >= 0 {
-		return best
-	}
-	for i, s := range t.strikes {
-		if best < 0 || s.ppem > t.strikes[best].ppem {
+		if nearer(s.ppem, t.strikes[best].ppem, px) {
 			best = i
 		}
 	}
@@ -90,31 +83,53 @@ func (t *sbixTable) glyph(idx opentype.GlyphID, px float32) *colorGlyph {
 	if len(t.cache) >= maxColorGlyphs {
 		clear(t.cache)
 	}
-	g := t.load(idx, si, 0)
+	g := t.load(idx, si, 0, false)
+	// Some glyphs are only there at some sizes. Take the next larger one, or
+	// else the largest.
+	if g == nil {
+		best := -1
+		for i, s := range t.strikes {
+			if t.has(idx, i) && (best < 0 || nearer(s.ppem, t.strikes[best].ppem, px)) {
+				best = i
+			}
+		}
+		if best >= 0 {
+			g = t.load(idx, best, 0, false)
+		}
+	}
 	t.cache[k] = g
 	return g
 }
 
-func (t *sbixTable) load(idx opentype.GlyphID, si, depth int) *colorGlyph {
+// record returns what a strike has for a glyph, or nil.
+func (t *sbixTable) record(idx opentype.GlyphID, si int) []byte {
 	be := binary.BigEndian
-	s := t.strikes[si]
-	if int(idx) >= t.glyphs || depth > 2 {
+	off := t.strikes[si].off
+	p := off + 4 + 4*int(idx)
+	if int(idx) >= t.glyphs || p+8 > len(t.data) {
 		return nil
 	}
-	p := s.off + 4 + 4*int(idx)
-	if p+8 > len(t.data) {
-		return nil
-	}
-	a, b := s.off+int(be.Uint32(t.data[p:])), s.off+int(be.Uint32(t.data[p+4:]))
+	a, b := off+int(be.Uint32(t.data[p:])), off+int(be.Uint32(t.data[p+4:]))
 	if b-a < 8 || b > len(t.data) {
 		return nil
 	}
-	rec := t.data[a:b]
+	return t.data[a:b]
+}
+
+func (t *sbixTable) has(idx opentype.GlyphID, si int) bool { return t.record(idx, si) != nil }
+
+func (t *sbixTable) load(idx opentype.GlyphID, si, depth int, flip bool) *colorGlyph {
+	be := binary.BigEndian
+	s := t.strikes[si]
+	rec := t.record(idx, si)
+	if rec == nil || depth > 2 {
+		return nil
+	}
 	ox, oy := int16(be.Uint16(rec)), int16(be.Uint16(rec[2:]))
 	switch string(rec[4:8]) {
-	case "dupe":
+	case "dupe", "flip":
 		if len(rec) >= 10 {
-			return t.load(opentype.GlyphID(be.Uint16(rec[8:])), si, depth+1)
+			return t.load(opentype.GlyphID(be.Uint16(rec[8:])), si, depth+1, flip != (string(rec[4:8]) == "flip"))
 		}
 		return nil
 	case "png ":
@@ -124,6 +139,9 @@ func (t *sbixTable) load(idx opentype.GlyphID, si, depth int) *colorGlyph {
 	src, err := png.Decode(bytes.NewReader(rec[8:]))
 	if err != nil {
 		return nil
+	}
+	if flip {
+		src = mirrored(src)
 	}
 	img := gfx.NewImage(src)
 	w, h := img.Size()
@@ -139,4 +157,26 @@ func ignorable(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// nearer reports whether glyphs at size a are better for drawing at px than
+// ones at size b: the smallest that is large enough, or else the largest.
+func nearer(a, b uint16, px float32) bool {
+	if fa, fb := float32(a) >= px, float32(b) >= px; fa != fb {
+		return fa
+	} else if fa {
+		return a < b
+	}
+	return a > b
+}
+
+func mirrored(src image.Image) image.Image {
+	b := src.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := range b.Dy() {
+		for x := range b.Dx() {
+			dst.Set(b.Dx()-1-x, y, src.At(b.Min.X+x, b.Min.Y+y))
+		}
+	}
+	return dst
 }

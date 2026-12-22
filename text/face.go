@@ -8,6 +8,7 @@ import (
 	"github.com/0xdsqr/gesso/gfx"
 	"github.com/0xdsqr/gesso/internal/opentype"
 	"github.com/0xdsqr/gesso/internal/raster"
+	"github.com/0xdsqr/gesso/internal/shape"
 )
 
 const subpixels = 4
@@ -36,14 +37,20 @@ type Face struct {
 	subs    []*Face
 	advs    []advances
 	kerns   []kernPair
-	widths  map[string]float32
+	widths  map[string]width
+	lines   map[lineKey]*line
+	lineLen int // characters in lines
+	runeBuf []rune
+	emojis  map[string]emojiRef
 	wraps   map[wrapKey][]string
 	truncs  map[truncKey]string
 }
 
 type glyphRef struct {
-	face *Face
-	idx  opentype.GlyphID
+	face   *Face
+	idx    opentype.GlyphID
+	script shape.Script
+	plain  bool // needs no shaping by itself
 }
 
 type advances struct {
@@ -76,7 +83,7 @@ type glyphMask struct {
 const boldStrength = 1.0 / 32
 
 func newFace(f *Font, size float32, bold bool) *Face {
-	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]glyphRef{}, widths: map[string]float32{}, wraps: map[wrapKey][]string{}, truncs: map[truncKey]string{}}
+	fc := &Face{font: f, size: size, cache: map[glyphKey]*glyphMask{}, runes: map[rune]glyphRef{}, widths: map[string]width{}, lines: map[lineKey]*line{}, wraps: map[wrapKey][]string{}, truncs: map[truncKey]string{}}
 	if bold {
 		fc.bold = boldStrength
 	}
@@ -104,22 +111,43 @@ func (fc *Face) loadMetrics() Metrics {
 // other control characters, such as a carriage return, take no space. Draw
 // and Carets lay text out the same way.
 func (fc *Face) Measure(s string) float32 {
+	return fc.width(s).w
+}
+
+// width is how wide a string is, and whether [Face.walk] can lay it out.
+type width struct {
+	w     float32
+	plain bool
+}
+
+func (fc *Face) width(s string) width {
 	if w, ok := fc.widths[s]; ok {
 		return w
 	}
 	if len(fc.widths) >= maxCachedWidths {
 		clear(fc.widths)
 	}
-	w := fc.walk(s, toFixed(fc.size), nil)
+	w := width{plain: fc.scan(s)}
+	if w.plain {
+		w.w = fc.walk(s, toFixed(fc.size), nil)
+	} else {
+		w.w = fromFixed(fc.line(s, toFixed(fc.size)).width)
+	}
 	fc.widths[s] = w
 	return w
 }
 
 // Carets appends to dst[:0] the x offset, in points, of the caret before each
 // rune of s, followed by the offset after the last rune, so the result has one
-// more entry than s has runes. Runes joined into one emoji share an offset.
+// more entry than s has runes. Runes that make one character, such as a letter
+// and its accent, share an offset. In text that runs from right to left the
+// caret before a rune is on its right, so offsets go down as well as up; see
+// [Face.Advances].
 func (fc *Face) Carets(s string, dst []float32) []float32 {
 	dst = dst[:0]
+	if !fc.plain(s) {
+		return fc.line(s, toFixed(fc.size)).carets(dst)
+	}
 	end := fc.walk(s, toFixed(fc.size), func(_ int, _ *Face, _ opentype.GlyphID, x float32) bool {
 		dst = append(dst, x)
 		return true
@@ -132,22 +160,31 @@ func (fc *Face) Carets(s string, dst []float32) []float32 {
 func (fc *Face) Draw(c *gfx.Canvas, s string, origin geom.Point, col gfx.Color) {
 	ppem := toFixed(fc.size * c.Scale)
 	x0, y := origin.X*c.Scale, int(math.Round(float64(origin.Y*c.Scale)))
+	if !fc.plain(s) {
+		for _, g := range fc.line(s, ppem).glyphs {
+			g.face.draw(c, g.id, ppem, x0+fromFixed(g.x), y-int(math.Round(float64(fromFixed(g.y)))), col)
+		}
+		return
+	}
 	fc.walk(s, ppem, func(_ int, f *Face, idx opentype.GlyphID, x float32) bool {
-		if idx == 0 {
-			return true
-		}
-		if f.font.color != nil {
-			f.drawColor(c, idx, ppem, x0+x, float32(y))
-			return true
-		}
-		gx := x0 + x
-		ix := float32(math.Floor(float64(gx)))
-		g := f.glyph(idx, ppem, uint8((gx-ix)*subpixels))
-		if g != nil {
-			c.BlendMask(g.pix, g.w, g.h, g.w, int(ix)+g.dx, y+g.dy, col)
+		if idx != 0 {
+			f.draw(c, idx, ppem, x0+x, y, col)
 		}
 		return true
 	})
+}
+
+// draw draws one glyph with its origin at x, y in pixels.
+func (fc *Face) draw(c *gfx.Canvas, idx opentype.GlyphID, ppem fixed, x float32, y int, col gfx.Color) {
+	if fc.font.color != nil {
+		fc.drawColor(c, idx, ppem, x, float32(y))
+		return
+	}
+	ix := float32(math.Floor(float64(x)))
+	g := fc.glyph(idx, ppem, uint8((x-ix)*subpixels))
+	if g != nil {
+		c.BlendMask(g.pix, g.w, g.h, g.w, int(ix)+g.dx, y+g.dy, col)
+	}
 }
 
 func (fc *Face) drawColor(c *gfx.Canvas, idx opentype.GlyphID, ppem fixed, x, baseline float32) {
@@ -166,6 +203,8 @@ func (fc *Face) drawColor(c *gfx.Canvas, idx opentype.GlyphID, ppem fixed, x, ba
 	c.DrawImage(g.img, r, 0)
 }
 
+// walk lays out a string that needs no shaping: each character is one glyph,
+// or an emoji of several, moved only by kerning.
 func (fc *Face) walk(s string, ppem fixed, fn func(i int, f *Face, idx opentype.GlyphID, x float32) bool) float32 {
 	advs := fc.advances(ppem)
 	extra := fixed(float32(ppem) * fc.bold)
@@ -192,16 +231,19 @@ func (fc *Face) walk(s string, ppem fixed, fn func(i int, f *Face, idx opentype.
 				r, size = utf8.DecodeRuneInString(s[i:])
 			}
 			if !clusterStart(s[i:], r, size) {
-			} else if ef, eidx, n := fc.cluster(s[i:]); n > 0 {
+			} else if ef, ref, n := fc.cluster(s[i:]); n > 0 {
+				eidx := ref.left
 				if fn != nil && !fn(i, ef, eidx, fromFixed(pen)) {
 					break
 				}
 				x := fromFixed(pen)
 				for j := i + size; j < i+n; {
 					_, k := utf8.DecodeRuneInString(s[j:])
-					if fn != nil && !fn(j, fc, 0, x) {
+					// The other half goes with the next of the characters.
+					if fn != nil && !fn(j, ef, ref.right, x) {
 						return fromFixed(pen)
 					}
+					ref.right = 0
 					j += k
 				}
 				pen += ef.advance(ef.advances(ppem), eidx, ppem) + extra
@@ -219,6 +261,7 @@ func (fc *Face) walk(s string, ppem fixed, fn func(i int, f *Face, idx opentype.
 			break
 		}
 		if idx == 0 {
+			prev = 0
 			continue
 		}
 		if f == fc {
@@ -253,24 +296,30 @@ func (fc *Face) lookup(r rune) (*Face, opentype.GlyphID) {
 			return fc, idx
 		}
 	}
+	g := fc.ref(r)
+	return g.face, g.idx
+}
+
+func (fc *Face) ref(r rune) glyphRef {
 	if g, ok := fc.runes[r]; ok {
-		return g.face, g.idx
+		return g
 	}
 	g := fc.resolve(r)
 	if r >= 0 && r < 128 && g.face == fc && g.idx != 0 {
 		fc.ascii[r] = g.idx
-	} else {
-		fc.runes[r] = g
+		return g
 	}
-	return g.face, g.idx
+	g.script, g.plain = shape.ScriptOf(r), g.face.font.plainRune(r, g.idx)
+	fc.runes[r] = g
+	return g
 }
 
 func (fc *Face) resolve(r rune) glyphRef {
 	if ignorable(r) {
-		return glyphRef{fc, 0}
+		return glyphRef{face: fc}
 	}
 	if idx := fc.font.ot.Glyph(r); idx != 0 {
-		return glyphRef{fc, idx}
+		return glyphRef{face: fc, idx: idx}
 	}
 	if !fc.font.fallback && r >= ' ' {
 		for i := range len(fallbackPaths) {
@@ -279,11 +328,11 @@ func (fc *Face) resolve(r rune) glyphRef {
 				continue
 			}
 			if idx := f.ot.Glyph(r); idx != 0 {
-				return glyphRef{fc.sub(i, f), idx}
+				return glyphRef{face: fc.sub(i, f), idx: idx}
 			}
 		}
 	}
-	return glyphRef{fc, fc.font.ot.Glyph('?')}
+	return glyphRef{face: fc, idx: fc.font.ot.Glyph('?')}
 }
 
 func (fc *Face) sub(i int, f *Font) *Face {
