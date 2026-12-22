@@ -63,6 +63,7 @@ type TextField struct {
 	mask      rune
 	shownRev  uint32
 	shown     string
+	buf       []byte // for encode
 	carets    []float32
 	wrapW     float32
 	wrapRev   uint32
@@ -110,9 +111,23 @@ type Clipboard struct {
 // Text returns the field's contents, without any text still being composed.
 func (f *TextField) Text() string {
 	if f.markLen > 0 {
-		return string(f.text[:f.markAt]) + string(f.text[f.markAt+f.markLen:])
+		return f.encode(f.text[:f.markAt]) + f.encode(f.text[f.markAt+f.markLen:])
 	}
-	return string(f.text)
+	return f.encode(f.text)
+}
+
+// encode is string(rs), which for a long text takes several times as long.
+func (f *TextField) encode(rs []rune) string {
+	b := slices.Grow(f.buf[:0], len(rs))
+	for _, r := range rs {
+		if r >= 0 && r < utf8.RuneSelf {
+			b = append(b, byte(r))
+		} else {
+			b = utf8.AppendRune(b, r)
+		}
+	}
+	f.buf = b
+	return string(b)
 }
 
 // Composing reports whether an input method is part way through composing
@@ -735,7 +750,7 @@ func (f *TextField) prepare(face *text.Face, mask rune) {
 		return
 	}
 	f.face, f.mask, f.shownRev, f.hasCarets = face, mask, f.rev, true
-	f.shown = string(f.text)
+	f.shown = f.encode(f.text)
 	if mask != 0 {
 		f.shown = strings.Repeat(string(mask), len(f.text))
 	}

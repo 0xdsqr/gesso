@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"hash/maphash"
 	"image"
 	"math"
 	"unsafe"
@@ -85,11 +86,10 @@ func MixColor(h uint64, c gfx.Color) uint64 {
 
 // MixString folds s into the hash h.
 func MixString(h uint64, s string) uint64 {
-	for i := 0; i < len(s); i++ {
-		h = (h ^ uint64(s[i])) * fnvPrime
-	}
-	return Mix(h, uint64(len(s)))
+	return Mix(h, maphash.String(hashSeed, s))
 }
+
+var hashSeed = maphash.MakeSeed()
 
 func mixRect(h uint64, r geom.Rect) uint64 {
 	h = MixFloat(h, r.X)
