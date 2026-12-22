@@ -38,6 +38,12 @@ func TestLineMatchesWalk(t *testing.T) {
 				"The quick brown fox AVATAR To Wa", "a\tb\t\tc", "Ünïcödé Việt", "日本語 text 한국어",
 				"Привет, мир", "👍🏽🇺🇸 ok 😀", "…—“quoted”", "a\r\x01b",
 			} {
+				if strings.Contains(s, "😀") && fc.emoji() == nil {
+					if fc.plain(s) {
+						t.Errorf("%s: %q is plain without its pictures", f.Name(), s)
+					}
+					continue
+				}
 				if !fc.plain(s) {
 					t.Errorf("%s: %q is not plain", f.Name(), s)
 					continue

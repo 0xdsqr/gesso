@@ -61,6 +61,9 @@ func TestEmojiSequences(t *testing.T) {
 		} else if n != len(q[0]) {
 			t.Errorf("%s: took %d bytes of %d", q[0], n, len(q[0]))
 		}
+		if got == "1F46F.W" {
+			got = "1F46F.0.W" // its name in older versions of the font
+		}
 		if got != q[1] {
 			t.Errorf("%s is %q, want %q", q[0], got, q[1])
 		}

@@ -310,6 +310,11 @@ func (fc *Face) ref(r rune) glyphRef {
 		return g
 	}
 	g.script, g.plain = shape.ScriptOf(r), g.face.font.plainRune(r, g.idx)
+	if r >= 0x1F000 && fc.font.ot.Glyph(r) == 0 && g.face == fc {
+		// An emoji without a picture. A sequence of them is one question mark,
+		// not one for each.
+		g.plain = false
+	}
 	fc.runes[r] = g
 	return g
 }
