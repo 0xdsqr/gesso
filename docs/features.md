@@ -38,5 +38,5 @@ What gesso does today, and what is planned next. Ticked items are done.
 - [x] **Calling macOS directly.** The [objc](../objc) bridge is public but unstable: load any framework, call C functions, send messages, define classes, and hand Go functions to C, still without cgo.
 - [x] **Documentation and tests.** Doc comments on every exported name, unit tests, and sample apps with screenshots drawn from their code.
 - [ ] **A first release.** A stable `v0.1` API with semantic versioning.
-- [ ] **Infinite canvas.** A pannable, zoomable surface that holds tiles and panels, arranged like a tiling window manager inside one window, with pinch and scroll to move around.
+- [x] **Infinite canvas.** A board without edges to pan and zoom, with a scroll, a pinch, the keyboard or a drag, on which everything works at any zoom and text stays sharp. Panels on it can be arranged like the windows of a tiling window manager: side by side, stacked and in rows, moved by their titles and resized by the gaps. Tested with made-up trackpad events, not yet by hand.
 - [x] **Code diff.** Line and word diffs of two texts or a `git diff` patch, shown unified or side by side in a virtualized view with line numbers, word highlights, expandable unchanged lines and a hook for syntax colours.
