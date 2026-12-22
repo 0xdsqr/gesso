@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/0xdsqr/gesso/geom"
@@ -26,6 +27,9 @@ var app struct {
 	quitting bool
 	byView   map[objc.ID]*Window
 	byWindow map[objc.ID]*Window
+
+	menuBar, appMenu, viewMenu objc.ID
+	commandItems               []objc.ID // and the line under those in the app menu
 }
 
 // Window is a native window. Its methods must be called on the main
@@ -540,9 +544,15 @@ func registerClasses() error {
 		}},
 		{Name: "gessoCommand:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) {
 			i := m.ID().Int(sel("tag"))
-			if i >= 0 && i < len(app.opts.Commands) && app.opts.Commands[i].Run != nil {
+			if i >= 0 && i < len(app.opts.Commands) && !app.opts.Commands[i].Disabled && app.opts.Commands[i].Run != nil {
 				app.opts.Commands[i].Run()
 			}
+		}},
+		{Name: "validateMenuItem:", Sig: objc.BoolID, Fn: func(_ objc.ID, m *objc.Msg) {
+			it := m.ID()
+			i := it.Int(sel("tag"))
+			command := objc.SEL(it.Uint(sel("action"))) == sel("gessoCommand:")
+			m.ReturnBool(!command || i >= 0 && i < len(app.opts.Commands) && !app.opts.Commands[i].Disabled)
 		}},
 		{Name: "userNotificationCenter:willPresentNotification:withCompletionHandler:", Sig: objc.VoidIDIDBlock, Fn: showNotification},
 		{Name: "userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:", Sig: objc.VoidIDIDBlock, Fn: notificationClicked},
@@ -651,18 +661,57 @@ func newCommandItem(label, action string, key input.Key, mods input.Modifiers, t
 
 func menuSeparator() objc.ID { return class("NSMenuItem").Send(sel("separatorItem")) }
 
-func buildMenu(opts Options) objc.ID {
-	commands := func(m objc.ID, which Menu) int {
-		n := 0
-		for i, c := range opts.Commands {
-			if c.Menu != which {
-				continue
-			}
-			m.Send(sel("addItem:"), newCommandItem(c.Title, "gessoCommand:", c.Key, c.Mods, app.delegate, i))
-			n++
-		}
-		return n
+// SetCommands replaces the commands given in [Options], as when the user
+// changes a shortcut. Call it on the main goroutine, from Options.Ready or
+// later; a command may call it.
+func SetCommands(commands []Command) {
+	if !app.running || app.appMenu == 0 {
+		return
 	}
+	for _, it := range app.commandItems {
+		it.Send(sel("menu")).Send(sel("removeItem:"), it)
+		it.Send(sel("autorelease")) // it may be the one being chosen
+	}
+	app.commandItems = app.commandItems[:0]
+	app.opts.Commands = slices.Clone(commands)
+	fillCommands()
+}
+
+// fillCommands puts the commands in their menus. The View menu is only in the
+// menu bar while it has any.
+func fillCommands() {
+	add := func(m, it objc.ID, at int) {
+		m.Send(sel("insertItem:atIndex:"), it, at)
+		app.commandItems = append(app.commandItems, it.Send(sel("retain")))
+	}
+	inApp, inView := 0, 0
+	for i, c := range app.opts.Commands {
+		it := newCommandItem(c.Title, "gessoCommand:", c.Key, c.Mods, app.delegate, i)
+		switch c.Menu {
+		case MenuApp:
+			add(app.appMenu, it, inApp)
+			inApp++
+		case MenuView:
+			add(app.viewMenu, it, inView)
+			inView++
+		}
+	}
+	if inApp > 0 {
+		add(app.appMenu, menuSeparator(), inApp)
+	}
+	view := app.viewMenu.Send(sel("supermenu")) != 0
+	if bar := app.menuBar; inView > 0 && !view {
+		holder := newMenuItem("", "", "")
+		holder.Send(sel("setSubmenu:"), app.viewMenu)
+		bar.Send(sel("insertItem:atIndex:"), holder, 1)
+	} else if inView == 0 && view {
+		holder := bar.Send(sel("itemAtIndex:"), 1)
+		holder.Send(sel("setSubmenu:"), objc.ID(0))
+		bar.Send(sel("removeItem:"), holder)
+	}
+}
+
+func buildMenu(opts Options) objc.ID {
 	submenu := func(bar objc.ID, m objc.ID) {
 		holder := newMenuItem("", "", "")
 		holder.Send(sel("setSubmenu:"), m)
@@ -671,23 +720,20 @@ func buildMenu(opts Options) objc.ID {
 
 	bar := newMenu("")
 	appMenu := newMenu(opts.Name)
-	if commands(appMenu, MenuApp) > 0 {
-		appMenu.Send(sel("addItem:"), menuSeparator())
-	}
 	appMenu.Send(sel("addItem:"), newMenuItem("Hide "+opts.Name, "hide:", "h"))
 	appMenu.Send(sel("addItem:"), menuSeparator())
 	appMenu.Send(sel("addItem:"), newMenuItem("Quit "+opts.Name, "terminate:", "q"))
 	submenu(bar, appMenu)
-
-	viewMenu := newMenu("View")
-	if commands(viewMenu, MenuView) > 0 {
-		submenu(bar, viewMenu)
-	}
 
 	winMenu := newMenu("Window")
 	winMenu.Send(sel("addItem:"), newMenuItem("Minimize", "performMiniaturize:", "m"))
 	winMenu.Send(sel("addItem:"), newMenuItem("Close", "performClose:", "w"))
 	submenu(bar, winMenu)
 	app.nsApp.Send(sel("setWindowsMenu:"), winMenu)
+
+	app.menuBar, app.appMenu = bar.Send(sel("retain")), appMenu.Send(sel("retain"))
+	app.viewMenu = newMenu("View").Send(sel("retain"))
+	app.commandItems = nil
+	fillCommands()
 	return bar
 }

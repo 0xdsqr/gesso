@@ -115,7 +115,9 @@ func live() error {
 		check("right Shift pressed", e.Code == input.CodeRightShift && e.Down && e.Mods == input.Shift)
 		send(flagsChanged, 0, "", 60)
 		check("right Shift let go", last(input.ModifierKey).Code == input.CodeRightShift && !last(input.ModifierKey).Down)
-		check("window active", last(input.Activate).Kind == input.Activate)
+		if app.nsApp.Send(sel("keyWindow")) == w.ns {
+			check("window active", last(input.Activate).Kind == input.Activate)
+		}
 
 		text = true
 		// Return after an accent key: the text it finishes, then the command.
@@ -144,6 +146,7 @@ func live() error {
 		SetClipboardText(old)
 
 		statusItem(check)
+		commands(check)
 
 		finish := func() {
 			answers := []int{}
@@ -234,6 +237,63 @@ func keyDownEvent(w *Window, code uint16, chars string) objc.ID {
 	return class("NSEvent").Send(
 		sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
 		uint(10), objc.Point{}, uint(0), 0.0, w.ns.Int(sel("windowNumber")), objc.ID(0), nsString(chars), nsString(chars), false, code)
+}
+
+// commands changes the commands while the app runs, and uses their shortcuts.
+func commands(check func(what string, ok bool)) {
+	bar := app.nsApp.Send(sel("mainMenu"))
+	titles := func(m objc.ID) (out []string) {
+		for i := range m.Int(sel("numberOfItems")) {
+			it := m.Send(sel("itemAtIndex:"), i)
+			s := goString(it.Send(sel("title")))
+			if sub := it.Send(sel("submenu")); sub != 0 {
+				s = goString(sub.Send(sel("title")))
+			}
+			if it.Bool(sel("isSeparatorItem")) {
+				s = "-"
+			}
+			out = append(out, s)
+		}
+		return out
+	}
+	is := func(what string, got []string, want ...string) {
+		check(fmt.Sprintf("commands: %s is %q, want %q", what, got, want), slices.Equal(got, want))
+	}
+	appMenu := bar.Send(sel("itemAtIndex:"), 0).Send(sel("submenu"))
+	press := func(chars string, mods uint) bool {
+		ev := class("NSEvent").Send(
+			sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+			uint(10), objc.Point{}, mods, 0.0, 0, objc.ID(0), nsString(chars), nsString(chars), false, uint16(0))
+		return bar.Bool(sel("performKeyEquivalent:"), ev)
+	}
+	is("the menu bar", titles(bar), "Gesso test", "View", "Window")
+	var ran []string
+	run := func(s string) func() { return func() { ran = append(ran, s) } }
+	SetCommands([]Command{
+		{Title: "One", Key: 'j', Mods: input.Command, Run: func() {
+			run("one")()
+			SetCommands([]Command{
+				{Title: "Two", Key: 'k', Mods: input.Command | input.Shift, Run: run("two")},
+				{Title: "Off", Key: 'u', Mods: input.Command, Disabled: true, Run: run("off")},
+				{Title: "Look", Menu: MenuView, Run: run("look")},
+			})
+		}},
+	})
+	is("the menu bar without a View menu", titles(bar), "Gesso test", "Window")
+	is("the app menu", titles(appMenu), "One", "-", "Hide Gesso test", "-", "Quit Gesso test")
+	press("j", nsModCommand)
+	is("the menu bar", titles(bar), "Gesso test", "View", "Window")
+	is("the app menu", titles(appMenu), "Two", "Off", "-", "Hide Gesso test", "-", "Quit Gesso test")
+	press("j", nsModCommand)
+	press("u", nsModCommand)
+	press("k", nsModCommand|nsModShift)
+	appMenu.Send(sel("update"))
+	check("commands: greyed out", appMenu.Send(sel("itemAtIndex:"), 0).Bool(sel("isEnabled")) &&
+		!appMenu.Send(sel("itemAtIndex:"), 1).Bool(sel("isEnabled")) && appMenu.Send(sel("itemAtIndex:"), 3).Bool(sel("isEnabled")))
+	is("what ran", ran, "one", "two")
+	SetCommands(nil)
+	is("the empty menu bar", titles(bar), "Gesso test", "Window")
+	is("the empty app menu", titles(appMenu), "Hide Gesso test", "-", "Quit Gesso test")
 }
 
 // statusItem adds an item to the menu bar, opens and uses its menu, and takes

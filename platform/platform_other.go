@@ -31,6 +31,9 @@ func ClipboardText() string { return "" }
 // SetClipboardText does nothing.
 func SetClipboardText(string) {}
 
+// SetCommands does nothing.
+func SetCommands([]Command) {}
+
 // Bundled returns false.
 func Bundled() bool { return false }
 

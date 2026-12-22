@@ -55,6 +55,8 @@ type Command struct {
 	Key input.Key
 	// Mods are the shortcut's modifiers, usually [input.Command].
 	Mods input.Modifiers
+	// Disabled greys the item out, and its shortcut does nothing.
+	Disabled bool
 	// Run is called when the item is chosen.
 	Run func()
 }
