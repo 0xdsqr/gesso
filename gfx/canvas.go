@@ -231,10 +231,20 @@ func (c *Canvas) roundRect(r geom.Rect, radius, stroke float32, col Color) {
 	if stroke > 0 {
 		inner = max(radius-stroke, 0)
 	}
+	// How much of the pixel around p lies between lo and hi.
+	along := func(p, lo, hi float32) float32 { return max(min(p+0.5, hi)-max(p-0.5, lo), 0) }
+	hollow := stroke > 0 && hw > stroke && hh > stroke
 	cover := func(px, py float32) float32 {
+		if radius == 0 {
+			a := along(px, cx-hw, cx+hw) * along(py, cy-hh, cy+hh)
+			if hollow {
+				a -= along(px, cx-hw+stroke, cx+hw-stroke) * along(py, cy-hh+stroke, cy+hh-stroke)
+			}
+			return max(a, 0)
+		}
 		d := sdRoundRect(px-cx, py-cy, hw, hh, radius)
 		a := clamp01(0.5 - d)
-		if stroke > 0 {
+		if hollow {
 			di := sdRoundRect(px-cx, py-cy, hw-stroke, hh-stroke, inner)
 			a -= clamp01(0.5 - di)
 		}
@@ -407,7 +417,23 @@ func (c *Canvas) FillShadowAround(r geom.Rect, radius, blur float32, col Color, 
 		return
 	}
 	if !(blur > 0) {
-		c.FillRoundRect(r, radius, col)
+		if hole.Empty() {
+			c.FillRoundRect(r, radius, col)
+			return
+		}
+		// Above, below and to either side of the hole.
+		for _, side := range [...]geom.Rect{
+			{X: r.X, Y: r.Y, W: r.W, H: hole.Y - r.Y},
+			{X: r.X, Y: hole.MaxY(), W: r.W, H: r.MaxY() - hole.MaxY()},
+			{X: r.X, Y: hole.Y, W: hole.X - r.X, H: hole.H},
+			{X: hole.MaxX(), Y: hole.Y, W: r.MaxX() - hole.MaxX(), H: hole.H},
+		} {
+			if !side.Empty() {
+				c.PushClip(side)
+				c.FillRoundRect(r, radius, col)
+				c.PopClip()
+			}
+		}
 		return
 	}
 	hp := c.toPx(hole)

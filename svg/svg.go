@@ -3,9 +3,10 @@
 //
 // It understands paths, rectangles, circles, ellipses, lines, polylines and
 // polygons, filled and stroked with solid colours or linear and radial
-// gradients, with fill rules, opacity, and transforms. Clip paths, masks,
-// filters, text and CSS stylesheets are ignored, and so are the focus and
-// repeating of gradients.
+// gradients, with fill rules, caps, joins, dashes, opacity, and transforms.
+// Clip paths, masks, markers, patterns, filters, text, use elements and CSS
+// stylesheets are ignored, and so are the focus and repeating of gradients. A
+// line under a transform that stretches it one way keeps an even width.
 package svg
 
 import (
@@ -28,7 +29,7 @@ const maxRasters = 6
 // use.
 type Icon struct {
 	vb      geom.Rect
-	shapes  []shape
+	shapes  []shape // and the layers around them
 	mono    bool
 	rasters []raster
 }
@@ -73,11 +74,16 @@ const (
 	opClose
 )
 
+// shape is something to draw, or the start or end of a layer: shapes drawn
+// apart and then put on what is below them as one, faded.
 type shape struct {
+	kind    shapeKind
+	alpha   float32   // of a layer
+	reach   geom.Rect // around everything drawn, in the icon's coordinates
 	segs    []seg
 	fill    paint
 	stroke  paint
-	width   float32
+	line    gfx.Stroke
 	fillOp  float32
 	strokeO float32
 	evenOdd bool
@@ -85,10 +91,24 @@ type shape struct {
 	box     geom.Rect // around the shape in its own coordinates
 }
 
+type shapeKind uint8
+
+const (
+	kindShape shapeKind = iota
+	kindLayer
+	kindEnd
+)
+
+// maxLayers is how deep layers go. Each takes a canvas of its own. Within
+// that many, opacity applies to every shape by itself.
+const maxLayers = 16
+
 type style struct {
 	fill, stroke     paint
-	width            float32
+	line             gfx.Stroke
 	opacity          float32
+	layer, layers    int // where the element's own layer starts, plus 1, and how many it is in
+	hidden           bool
 	fillOp, strokeOp float32
 	evenOdd          bool
 	m                matrix
@@ -128,8 +148,8 @@ func MustParse(s string) *Icon {
 // the root element.
 func Parse(data []byte) (*Icon, error) {
 	d := xml.NewDecoder(bytes.NewReader(data))
-	ic := &Icon{mono: true}
-	stack := []style{{fill: paint{kind: paintColor, col: gfx.Color{A: 255}}, width: 1, opacity: 1, fillOp: 1, strokeOp: 1, m: identity}}
+	ic := &Icon{}
+	stack := []style{{fill: paint{kind: paintColor, col: gfx.Color{A: 255}}, line: gfx.Stroke{Width: 1, Cap: gfx.ButtCap, Join: gfx.MiterJoin}, opacity: 1, fillOp: 1, strokeOp: 1, m: identity}}
 	skip := 0
 	seen := false
 	gradients := map[string]*gradient{}
@@ -159,7 +179,25 @@ func Parse(data []byte) (*Icon, error) {
 				continue
 			}
 			attrs := attrMap(t.Attr)
+			switch t.Name.Local {
+			case "defs", "clipPath", "mask", "symbol", "title", "desc", "metadata", "style", "linearGradient", "radialGradient", "pattern", "marker":
+				skip = 1
+				continue
+			}
+			if attrs["display"] == "none" && seen {
+				skip = 1
+				continue
+			}
 			st := inherit(stack[len(stack)-1], attrs)
+			if v, ok := attrs["opacity"]; ok {
+				if op := min(max(fraction(v, 1), 0), 1); st.layers == maxLayers {
+					st.opacity *= op
+				} else if op < 1 {
+					ic.shapes = append(ic.shapes, shape{kind: kindLayer, alpha: op})
+					st.layer = len(ic.shapes)
+					st.layers++
+				}
+			}
 			stack = append(stack, st)
 			switch t.Name.Local {
 			case "svg":
@@ -167,9 +205,6 @@ func Parse(data []byte) (*Icon, error) {
 					seen = true
 					ic.vb = viewBox(attrs)
 				}
-			case "defs", "clipPath", "mask", "symbol", "title", "desc", "metadata", "style", "linearGradient", "radialGradient", "pattern":
-				skip = 1
-				stack = stack[:len(stack)-1]
 			case "path":
 				ic.add(st, parsePath(attrs["d"]))
 			case "rect":
@@ -196,6 +231,9 @@ func Parse(data []byte) (*Icon, error) {
 				continue
 			}
 			if len(stack) > 1 {
+				if at := stack[len(stack)-1].layer; at > 0 {
+					ic.endLayer(at - 1)
+				}
 				stack = stack[:len(stack)-1]
 			}
 		}
@@ -206,14 +244,17 @@ func Parse(data []byte) (*Icon, error) {
 	if ic.vb.Empty() {
 		return nil, errors.New("svg: missing viewBox or size")
 	}
+	ic.mono = true
 	for i := range ic.shapes {
 		for _, p := range []*paint{&ic.shapes[i].fill, &ic.shapes[i].stroke} {
-			if p.kind != paintGradient {
-				continue
+			if p.kind == paintGradient {
+				// Without its gradient a paint is its fallback colour, if any.
+				if p.grad = resolve(gradients, p.id, ic.vb); p.grad == nil {
+					p.kind = p.fallback
+				}
 			}
-			// Without its gradient a paint is its fallback colour, if any.
-			if p.grad = resolve(gradients, p.id, ic.vb); p.grad == nil {
-				p.kind = p.fallback
+			if p.kind >= paintColor {
+				ic.mono = false
 			}
 		}
 	}
@@ -236,7 +277,41 @@ func attrMap(as []xml.Attr) map[string]string {
 	return m
 }
 
+// endLayer ends the layer whose start is ic.shapes[at], or does without it if
+// fading what is in it comes to the same.
+func (ic *Icon) endLayer(at int) {
+	layer, in := &ic.shapes[at], ic.shapes[at+1:]
+	switch {
+	case layer.alpha == 0 || len(in) == 0:
+		ic.shapes = ic.shapes[:at]
+		return
+	case len(in) == 1 && (in[0].fill.kind == paintNone || in[0].line.Width == 0):
+		in[0].fillOp *= layer.alpha
+		in[0].strokeO *= layer.alpha
+		ic.shapes = append(ic.shapes[:at], in[0])
+		return
+	}
+	layer.reach = in[0].reach
+	for _, s := range in[1:] {
+		if s.kind != kindEnd {
+			layer.reach = cover(layer.reach, s.reach)
+		}
+	}
+	ic.shapes = append(ic.shapes, shape{kind: kindEnd})
+}
+
+// cover returns the box around both a and b, either of which may be a line or
+// a point.
+func cover(a, b geom.Rect) geom.Rect {
+	x, y := min(a.X, b.X), min(a.Y, b.Y)
+	return geom.Rect{X: x, Y: y, W: max(a.MaxX(), b.MaxX()) - x, H: max(a.MaxY(), b.MaxY()) - y}
+}
+
 func inherit(st style, a map[string]string) style {
+	st.layer = 0
+	if v, ok := a["visibility"]; ok && v != "inherit" {
+		st.hidden = v != "visible"
+	}
 	if v, ok := a["fill"]; ok {
 		st.fill = parsePaint(v, st.fill)
 	}
@@ -244,10 +319,32 @@ func inherit(st style, a map[string]string) style {
 		st.stroke = parsePaint(v, st.stroke)
 	}
 	if v, ok := a["stroke-width"]; ok {
-		st.width = parseLen(v)
+		st.line.Width = parseLen(v)
 	}
-	if v, ok := a["opacity"]; ok {
-		st.opacity *= fraction(v, 1)
+	switch a["stroke-linecap"] {
+	case "butt":
+		st.line.Cap = gfx.ButtCap
+	case "round":
+		st.line.Cap = gfx.RoundCap
+	case "square":
+		st.line.Cap = gfx.SquareCap
+	}
+	switch a["stroke-linejoin"] {
+	case "miter", "miter-clip", "arcs":
+		st.line.Join = gfx.MiterJoin
+	case "round":
+		st.line.Join = gfx.RoundJoin
+	case "bevel":
+		st.line.Join = gfx.BevelJoin
+	}
+	if v := parseLen(a["stroke-miterlimit"]); v >= 1 {
+		st.line.MiterLimit = v
+	}
+	if v, ok := a["stroke-dasharray"]; ok && v != "inherit" {
+		st.line.Dash = floats(strings.ReplaceAll(v, "px", " "))
+	}
+	if v, ok := a["stroke-dashoffset"]; ok {
+		st.line.DashOffset = parseLen(v)
 	}
 	if v, ok := a["fill-opacity"]; ok {
 		st.fillOp = fraction(v, 1)
@@ -322,7 +419,16 @@ func turns(p0, p1, p2, p3 float32) []float32 {
 }
 
 func (ic *Icon) add(st style, segs []seg) {
-	if len(segs) == 0 {
+	// A move that nothing is drawn from leaves no mark, not even a dot.
+	n := 0
+	for i, s := range segs {
+		if s.op != opMove || i+1 < len(segs) && segs[i+1].op != opMove {
+			segs[n] = s
+			n++
+		}
+	}
+	segs = segs[:n]
+	if len(segs) == 0 || st.hidden {
 		return
 	}
 	box := bounds(segs)
@@ -335,16 +441,34 @@ func (ic *Icon) add(st style, segs []seg) {
 			segs[i].pts[k] = st.m.apply(segs[i].pts[k])
 		}
 	}
-	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, width: st.width * st.m.scale(), fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd, m: st.m, box: box}
-	if sh.width <= 0 {
+	line := st.line
+	k := st.m.scale()
+	line.Width *= k
+	line.DashOffset *= k
+	line.Dash = make([]float32, len(st.line.Dash))
+	for i, d := range st.line.Dash {
+		line.Dash[i] = d * k
+	}
+	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, line: line, fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd, m: st.m, box: box}
+	if !(sh.line.Width > 0) {
 		sh.stroke.kind = paintNone
+	}
+	if sh.stroke.kind == paintNone {
+		sh.line = gfx.Stroke{}
 	}
 	if sh.fill.kind == paintNone && sh.stroke.kind == paintNone {
 		return
 	}
-	if sh.fill.kind >= paintColor || sh.stroke.kind >= paintColor {
-		ic.mono = false
+	// How far past the shape its line goes.
+	far := sh.line.Width / 2
+	switch {
+	case line.Join == gfx.MiterJoin:
+		far *= max(line.MiterLimit, 4)
+	case line.Cap == gfx.SquareCap:
+		far *= math.Sqrt2
 	}
+	sh.reach = bounds(segs)
+	sh.reach = geom.Rect{X: sh.reach.X - far, Y: sh.reach.Y - far, W: sh.reach.W + 2*far, H: sh.reach.H + 2*far}
 	ic.shapes = append(ic.shapes, sh)
 }
 
@@ -479,6 +603,14 @@ func parseTransform(s string) matrix {
 			t = matrix{cs, sn, -sn, cs, 0, 0}
 			if len(f) == 3 {
 				t = matrix{1, 0, 0, 1, f[1], f[2]}.mul(t).mul(matrix{1, 0, 0, 1, -f[1], -f[2]})
+			}
+		case (name == "skewX" || name == "skewY") && len(f) >= 1:
+			t = identity
+			k := float32(math.Tan(float64(f[0]) * math.Pi / 180))
+			if name == "skewX" {
+				t[2] = k
+			} else {
+				t[1] = k
 			}
 		default:
 			continue
@@ -634,7 +766,55 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 		}
 		return out.WithAlpha(float32(out.A) / 255 * op)
 	}
+	// pixels returns the pixels that r, in the icon's coordinates, touches.
+	pixels := func(r geom.Rect) geom.Rect {
+		a, b := tr(geom.Point{X: r.X, Y: r.Y}), tr(geom.Point{X: r.MaxX(), Y: r.MaxY()})
+		at := func(v, off float32, most int) float32 {
+			v = float32(math.Floor(float64(v))) + off
+			if v != v { // out of range somewhere; it could be anywhere
+				v = max(off, 0) * float32(most)
+			}
+			return min(max(v, 0), float32(most))
+		}
+		x0, y0 := at(a.X, -1, rw), at(a.Y, -1, rh)
+		return geom.Rect{X: x0, Y: y0, W: at(b.X, 2, rw) - x0, H: at(b.Y, 2, rh) - y0}
+	}
+	var mask *gfx.Canvas // empty between uses
+	type layer struct {
+		c     *gfx.Canvas
+		r     geom.Rect
+		alpha float32
+	}
+	base := c
+	var layers []layer // those before depth are in use, the rest empty
+	depth := 0
 	for _, sh := range ic.shapes {
+		switch sh.kind {
+		case kindLayer:
+			if depth == len(layers) {
+				layers = append(layers, layer{c: gfx.NewCanvas(rw, rh, 1)})
+			}
+			l := &layers[depth]
+			depth++
+			l.r, l.alpha = pixels(sh.reach), sh.alpha
+			c = l.c
+			c.PushClip(l.r)
+			continue
+		case kindEnd:
+			depth--
+			l := &layers[depth]
+			l.c.PopClip()
+			c = base
+			if depth > 0 {
+				c = layers[depth-1].c
+			}
+			fade(l.c, l.r, l.alpha)
+			c.PushClip(l.r)
+			c.BlendImage(l.c, 0, 0)
+			c.PopClip()
+			fade(l.c, l.r, 0)
+			continue
+		}
 		p := gfx.Path{EvenOdd: sh.evenOdd}
 		for _, sg := range sh.segs {
 			switch sg.op {
@@ -651,20 +831,34 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 				p.Close()
 			}
 		}
+		k := float32(s)
+		sh.line.Width *= k
+		sh.line.DashOffset *= k
+		dash := make([]float32, len(sh.line.Dash))
+		for i, d := range sh.line.Dash {
+			dash[i] = d * k
+		}
+		sh.line.Dash = dash
 		paint := func(p paint, op float32, draw func(c *gfx.Canvas, col gfx.Color)) {
 			switch p.kind {
 			case paintNone:
 			case paintGradient:
-				mask := gfx.NewCanvas(rw, rh, 1)
+				if mask == nil {
+					mask = gfx.NewCanvas(rw, rh, 1)
+				}
+				r := pixels(sh.reach)
+				mask.PushClip(r)
 				draw(mask, white.WithAlpha(op))
+				mask.PopClip()
 				o := tr(geom.Point{})
-				p.grad.shade(c, mask, matrix{float32(s), 0, 0, float32(s), o.X, o.Y}.mul(sh.m), sh.box, col)
+				p.grad.shade(c, mask, r, matrix{float32(s), 0, 0, float32(s), o.X, o.Y}.mul(sh.m), sh.box, col)
+				fade(mask, r, 0)
 			default:
 				draw(c, pick(p, op))
 			}
 		}
 		paint(sh.fill, sh.fillOp, func(c *gfx.Canvas, col gfx.Color) { c.FillPath(&p, col) })
-		paint(sh.stroke, sh.strokeO, func(c *gfx.Canvas, col gfx.Color) { c.StrokePath(&p, sh.width*float32(s), col) })
+		paint(sh.stroke, sh.strokeO, func(c *gfx.Canvas, col gfx.Color) { c.StrokePathWith(&p, sh.line, col) })
 	}
 	pix := c.Pix
 	if ic.mono {
@@ -678,4 +872,22 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 	}
 	ic.rasters = append(ic.rasters, raster{w: w, h: h, x: x, y: y, rw: rw, rh: rh, col: col, pix: pix})
 	return &ic.rasters[len(ic.rasters)-1]
+}
+
+// fade multiplies the pixels of c in r, which is whole pixels, by alpha.
+func fade(c *gfx.Canvas, r geom.Rect, alpha float32) {
+	if r.Empty() {
+		return
+	}
+	a := uint32(alpha*256 + 0.5)
+	for y := int(r.Y); y < int(r.MaxY()); y++ {
+		row := c.Pix[y*c.Stride+int(r.X)*4 : y*c.Stride+int(r.MaxX())*4]
+		if a == 0 {
+			clear(row)
+			continue
+		}
+		for i, v := range row {
+			row[i] = uint8((uint32(v)*a + 128) >> 8)
+		}
+	}
 }

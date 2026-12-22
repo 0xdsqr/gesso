@@ -1,7 +1,9 @@
 package gfx
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/draw"
 	_ "image/jpeg"
@@ -48,9 +50,26 @@ func NewImage(src image.Image) *Image {
 	return &Image{pix: rgba.Pix, w: b.Dx(), h: b.Dy(), opaque: opaque(rgba.Pix)}
 }
 
+// maxDecodedPixels is how large a picture DecodeImage takes. Once decoded,
+// that is 400 MB.
+const maxDecodedPixels = 100_000_000
+
+// ErrImageTooLarge is returned by [DecodeImage] for a picture of more than a
+// hundred million pixels. A small file can claim to hold one and use up the
+// memory.
+var ErrImageTooLarge = errors.New("gfx: image too large")
+
 // DecodeImage decodes a PNG or JPEG from r.
 func DecodeImage(r io.Reader) (*Image, error) {
-	src, _, err := image.Decode(r)
+	var start bytes.Buffer
+	size, _, err := image.DecodeConfig(io.TeeReader(r, &start))
+	if err != nil {
+		return nil, err
+	}
+	if size.Height > 0 && size.Width > maxDecodedPixels/size.Height {
+		return nil, ErrImageTooLarge
+	}
+	src, _, err := image.Decode(io.MultiReader(&start, r))
 	if err != nil {
 		return nil, err
 	}
@@ -217,9 +236,10 @@ type taps struct {
 }
 
 // weights returns the filter taps for scaling sn source pixels to dn, for the
-// n destination pixels from off.
-func weights(sn int, dn, off float64, n int) ([]taps, []int32) {
-	scale := float64(sn) / dn
+// n destination pixels from off. size is how many pixels wide the source is,
+// which is less than sn if the last sticks out.
+func weights(sn int, size, dn, off float64, n int) ([]taps, []int32) {
+	scale := size / dn
 	support := max(scale, 1)
 	out := make([]taps, n)
 	var ws []int32
@@ -231,7 +251,9 @@ func weights(sn int, dn, off float64, n int) ([]taps, []int32) {
 		f = f[:0]
 		var sum float64
 		for j := lo; j < hi; j++ {
-			v := max(1-math.Abs(float64(j)+0.5-center)/support, 0)
+			// How much of the pixel there is, and the middle of that.
+			part := min(size-float64(j), 1)
+			v := max(1-math.Abs(float64(j)+part/2-center)/support, 0) * part
 			f = append(f, v)
 			sum += v
 		}
@@ -257,14 +279,45 @@ func weights(sn int, dn, off float64, n int) ([]taps, []int32) {
 	return out, ws
 }
 
-func halve(src []byte, w, h int) ([]byte, int, int) {
-	nw, nh := w/2, h/2
+// halve scales src, w by h pixels, to half that, rounded up. Of its last
+// column and row only parts pw and ph are there, from 0 to 1.
+func halve(src []byte, w, h int, pw, ph float64) ([]byte, int, int) {
+	nw, nh := (w+1)/2, (h+1)/2
 	out := make([]byte, nw*nh*4)
 	for y := range nh {
 		r0 := src[(2*y)*w*4 : (2*y+1)*w*4]
-		r1 := src[(2*y+1)*w*4 : (2*y+2)*w*4]
+		r1 := r0
+		if 2*y+1 < h {
+			r1 = src[(2*y+1)*w*4 : (2*y+2)*w*4]
+		}
 		o := out[y*nw*4 : (y+1)*nw*4]
-		for x := range nw {
+		whole := w / 2
+		if 2*y+2 == h && ph < 1 {
+			whole = 0
+		} else if w%2 == 0 && pw < 1 {
+			whole--
+		}
+		for x := whole; x < nw; x++ {
+			// Pixels of different sizes, by how much of each there is.
+			a, b, q := r0[x*8:], r1[x*8:], o[x*4:]
+			right, below := 1.0, 1.0
+			if 2*x+2 == w {
+				right = pw
+			} else if 2*x+1 == w {
+				right = 0
+			}
+			if 2*y+2 == h {
+				below = ph
+			}
+			for k := range 4 {
+				v := float64(a[k]) + float64(b[k])*below
+				if right > 0 {
+					v += (float64(a[k+4]) + float64(b[k+4])*below) * right
+				}
+				q[k] = uint8(v/((1+right)*(1+below)) + 0.5)
+			}
+		}
+		for x := range whole {
 			a, b := r0[x*8:x*8+8:x*8+8], r1[x*8:x*8+8:x*8+8]
 			q := o[x*4 : x*4+4 : x*4+4]
 			for k := range 4 {
@@ -282,14 +335,16 @@ func resample(src []byte, sw, sh, dw, dh int) []byte {
 // resampleRegion scales src, sw by sh pixels, to dw by dh and returns the rw
 // by rh pixels of the result from (x, y).
 func resampleRegion(src []byte, sw, sh int, dw, dh, x, y float64, rw, rh int) []byte {
-	for float64(sw) >= 2*dw && float64(sh) >= 2*dh {
-		src, sw, sh = halve(src, sw, sh)
+	fw, fh := float64(sw), float64(sh)
+	for fw >= 2*dw && fh >= 2*dh {
+		src, sw, sh = halve(src, sw, sh, fw-float64(sw-1), fh-float64(sh-1))
+		fw, fh = fw/2, fh/2
 	}
-	if float64(sw) == dw && float64(sh) == dh && x == 0 && y == 0 && rw == sw && rh == sh {
+	if fw == dw && fh == dh && x == 0 && y == 0 && rw == sw && rh == sh {
 		return src
 	}
-	wx, kx := weights(sw, dw, x, rw)
-	wy, ky := weights(sh, dh, y, rh)
+	wx, kx := weights(sw, fw, dw, x, rw)
+	wy, ky := weights(sh, fh, dh, y, rh)
 	ring := 0
 	for _, t := range wy {
 		ring = max(ring, t.n)

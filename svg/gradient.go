@@ -148,10 +148,11 @@ func (m matrix) invert() (matrix, bool) {
 	}, true
 }
 
-// shade paints the mask onto c in the gradient's colours. toPixels goes from
+// shade paints the mask, which is empty outside r, onto c in the gradient's
+// colours, and spoils it. toPixels goes from
 // the shape's coordinates to pixels, and box is around the shape in its own
 // coordinates. Stops in the icon's own colour take col.
-func (g *gradient) shade(c, mask *gfx.Canvas, toPixels matrix, box geom.Rect, col gfx.Color) {
+func (g *gradient) shade(c, mask *gfx.Canvas, r geom.Rect, toPixels matrix, box geom.Rect, col gfx.Color) {
 	m := toPixels
 	if !g.userSpace {
 		if box.W <= 0 || box.H <= 0 {
@@ -181,9 +182,9 @@ func (g *gradient) shade(c, mask *gfx.Canvas, toPixels matrix, box geom.Rect, co
 	for i := range table {
 		table[i] = colour(stops, float32(i)/steps)
 	}
-	for y := range mask.Height {
+	for y := int(r.Y); y < int(r.MaxY()); y++ {
 		row := mask.Pix[y*mask.Stride:]
-		for x := range mask.Width {
+		for x := int(r.X); x < int(r.MaxX()); x++ {
 			px := row[4*x : 4*x+4 : 4*x+4]
 			if px[3] == 0 {
 				continue
@@ -209,5 +210,7 @@ func (g *gradient) shade(c, mask *gfx.Canvas, toPixels matrix, box geom.Rect, co
 			px[3] = uint8(a + 0.5)
 		}
 	}
+	c.PushClip(r)
 	c.BlendImage(mask, 0, 0)
+	c.PopClip()
 }

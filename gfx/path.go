@@ -127,6 +127,10 @@ func (p *Path) add(pt pathPt) {
 		p.MoveTo(0, 0)
 	}
 	s := &p.subs[len(p.subs)-1]
+	if s.closed { // carry on from where closing it led back to
+		p.subs = append(p.subs, subpath{pts: []pathPt{{p: s.pts[0].p}}})
+		s = &p.subs[len(p.subs)-1]
+	}
 	s.pts = append(s.pts, pt)
 }
 
@@ -150,6 +154,8 @@ type pathScratch struct {
 	lengths            []float32
 	turn               float64
 	hw, straight       float32
+	style              Stroke
+	dash               []geom.Point // the points of one dash
 
 	// clipped sends polygons through polyClipped before z.
 	clipped      bool
@@ -225,7 +231,7 @@ func (c *Canvas) FillPath(p *Path, col Color) {
 	if col.A == 0 {
 		return
 	}
-	c.rasterize(c.flatten(p), 0, col, nil, p.rule())
+	c.rasterize(c.flatten(p), 0, 0, col, nil, p.rule())
 }
 
 // FillPathLinear fills p with a linear gradient running from c0 at a to c1 at
@@ -234,7 +240,7 @@ func (c *Canvas) FillPathLinear(p *Path, a, b geom.Point, c0, c1 Color) {
 	ax, ay := a.X*c.Scale, a.Y*c.Scale
 	dx, dy := (b.X-a.X)*c.Scale, (b.Y-a.Y)*c.Scale
 	l2 := dx*dx + dy*dy
-	c.rasterize(c.flatten(p), 0, c0, func(x, y float32) Color {
+	c.rasterize(c.flatten(p), 0, 0, c0, func(x, y float32) Color {
 		t := float32(0)
 		if l2 > 0 {
 			t = clamp01(((x-ax)*dx + (y-ay)*dy) / l2)
@@ -249,15 +255,80 @@ func Lerp(a, b Color, t float32) Color {
 	return Color{R: l(a.R, b.R), G: l(a.G, b.G), B: l(a.B, b.B), A: l(a.A, b.A)}
 }
 
-// StrokePath draws the outline of p with lines width points wide.
-func (c *Canvas) StrokePath(p *Path, width float32, col Color) {
-	if col.A == 0 || !(width > 0) {
-		return
-	}
-	c.rasterize(c.flatten(p), width*c.Scale/2, col, nil, raster.NonZero)
+// Cap is the shape of the ends of a line.
+type Cap uint8
+
+const (
+	// RoundCap ends a line with a half circle.
+	RoundCap Cap = iota
+	// ButtCap cuts a line off where it ends.
+	ButtCap
+	// SquareCap cuts a line off half its width past where it ends.
+	SquareCap
+)
+
+// Join is the shape of a line's corners.
+type Join uint8
+
+const (
+	// RoundJoin rounds corners off.
+	RoundJoin Join = iota
+	// MiterJoin brings corners to a point, unless that is too sharp.
+	MiterJoin
+	// BevelJoin cuts corners off.
+	BevelJoin
+)
+
+// Stroke is a way to draw a line.
+type Stroke struct {
+	// Width is how wide the line is, in points.
+	Width float32
+	// Cap is the shape of its ends, and of the ends of dashes.
+	Cap Cap
+	// Join is the shape of its corners.
+	Join Join
+	// MiterLimit is how many times the line's width the corner of a MiterJoin
+	// may be long; a sharper one is cut off instead. Zero means 4.
+	MiterLimit float32
+	// Dash is the lengths, in points, of dashes and the gaps between them in
+	// turn, over and over. Without any the line is solid. A dash of no length
+	// is a dot, if Cap is RoundCap.
+	Dash []float32
+	// DashOffset is how far into Dash the line starts.
+	DashOffset float32
 }
 
-func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x, y float32) Color, rule raster.Rule) {
+// StrokePath draws the outline of p with lines width points wide, with round
+// ends and corners.
+func (c *Canvas) StrokePath(p *Path, width float32, col Color) {
+	c.StrokePathWith(p, Stroke{Width: width}, col)
+}
+
+// StrokePathWith draws the outline of p as s says.
+func (c *Canvas) StrokePathWith(p *Path, s Stroke, col Color) {
+	if col.A == 0 || !(s.Width > 0) {
+		return
+	}
+	if !(s.MiterLimit > 0) {
+		s.MiterLimit = 4
+	}
+	hw := s.Width * c.Scale / 2
+	reach := hw
+	if s.Join == MiterJoin {
+		reach = max(reach, hw*s.MiterLimit)
+	}
+	if s.Cap == SquareCap {
+		reach = max(reach, hw*math.Sqrt2)
+	}
+	ps := c.flatten(p)
+	ps.style = s
+	c.rasterize(ps, hw, reach, col, nil, raster.NonZero)
+	ps.style = Stroke{}
+}
+
+// rasterize fills the flattened path, or draws a line along it if hw, half of
+// the line's width, is not 0. Nothing is further than reach from the path.
+func (c *Canvas) rasterize(ps *pathScratch, hw, reach float32, col Color, shade func(x, y float32) Color, rule raster.Rule) {
 	minX, minY := float32(math.Inf(1)), float32(math.Inf(1))
 	maxX, maxY := float32(math.Inf(-1)), float32(math.Inf(-1))
 	finite := true
@@ -270,15 +341,15 @@ func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x,
 		minX, minY = min(minX, q.X), min(minY, q.Y)
 		maxX, maxY = max(maxX, q.X), max(maxY, q.Y)
 	}
-	if !(minX <= maxX) || !(hw < math.MaxFloat32) {
+	if !(minX <= maxX) || !(reach < math.MaxFloat32) {
 		return
 	}
 	// The bounds in float64, which neither overflows nor loses the pixel
 	// grid for points far off the canvas.
-	bx0 := math.Floor(float64(minX)-float64(hw)) - 1
-	by0 := math.Floor(float64(minY)-float64(hw)) - 1
-	bx1 := math.Ceil(float64(maxX)+float64(hw)) + 1
-	by1 := math.Ceil(float64(maxY)+float64(hw)) + 1
+	bx0 := math.Floor(float64(minX)-float64(reach)) - 1
+	by0 := math.Floor(float64(minY)-float64(reach)) - 1
+	bx1 := math.Ceil(float64(maxX)+float64(reach)) + 1
+	by1 := math.Ceil(float64(maxY)+float64(reach)) + 1
 	x0 := pxClamp(bx0, c.clip.x0, c.clip.x1)
 	y0 := pxClamp(by0, c.clip.y0, c.clip.y1)
 	x1 := pxClamp(bx1, c.clip.x0, c.clip.x1)
@@ -301,7 +372,7 @@ func (c *Canvas) rasterize(ps *pathScratch, hw float32, col Color, shade func(x,
 			}
 			continue
 		}
-		ps.stroke(pts, pl.closed, hw)
+		ps.stroke(pts, pl.closed, hw, c.Scale)
 	}
 	if cap(ps.mask) < w*h {
 		ps.mask = make([]byte, w*h)
@@ -342,12 +413,13 @@ func (ps *pathScratch) emit(pts []geom.Point, ox, oy float32) {
 }
 
 // stroke adds the outline of a line through pts, hw to either side, with
-// round joins and ends. Points that are not finite break the line.
-func (ps *pathScratch) stroke(pts []geom.Point, closed bool, hw float32) {
+// the ends, corners and dashes of ps.style, whose dashes are in points of the
+// given scale. Points that are not finite break the line.
+func (ps *pathScratch) stroke(pts []geom.Point, closed bool, hw, scale float32) {
 	run := ps.run[:0]
 	for _, q := range pts {
 		if q.X-q.X != 0 || q.Y-q.Y != 0 {
-			ps.strokeRun(run, false, hw)
+			ps.dashes(run, false, hw, scale)
 			run, closed = run[:0], false
 			continue
 		}
@@ -358,8 +430,91 @@ func (ps *pathScratch) stroke(pts []geom.Point, closed bool, hw float32) {
 	if closed && len(run) > 1 && dist(run[len(run)-1], run[0]) <= samePoint {
 		run = run[:len(run)-1]
 	}
-	ps.strokeRun(run, closed, hw)
+	ps.dashes(run, closed, hw, scale)
 	ps.run = run
+}
+
+// maxDashes is how many dashes a line may have before it is drawn solid: more
+// would be too small to tell apart.
+const maxDashes = 1 << 16
+
+// dashes draws the parts of the line that the dashes of ps.style leave.
+func (ps *pathScratch) dashes(pts []geom.Point, closed bool, hw, scale float32) {
+	dash := ps.style.Dash
+	period, length := 0.0, 0.0
+	for _, d := range dash {
+		if !(d >= 0) {
+			period = 0
+			break
+		}
+		period += float64(d * scale)
+	}
+	segments := len(pts) - 1
+	if closed {
+		segments++
+	}
+	for i := range segments {
+		length += float64(dist(pts[i], pts[(i+1)%len(pts)]))
+	}
+	if !(period > 0) || !(length/period*float64(len(dash)) < maxDashes) || len(pts) < 2 {
+		ps.strokeRun(pts, closed, hw)
+		return
+	}
+	// Find the dash the line starts in, and what is left of it.
+	i, on := 0, true
+	left := float64(dash[0] * scale)
+	skip := math.Mod(float64(ps.style.DashOffset*scale), period*2)
+	if skip < 0 {
+		skip += period * 2
+	}
+	if skip != skip {
+		skip = 0
+	}
+	next := func() {
+		i = (i + 1) % len(dash)
+		on, left = !on, float64(dash[i]*scale)
+	}
+	for skip >= left && skip > 0 {
+		skip -= left
+		next()
+	}
+	left -= skip
+	run := ps.dash[:0]
+	if on {
+		run = append(run, pts[0])
+	}
+	add := func(q geom.Point) {
+		if len(run) == 0 || dist(run[len(run)-1], q) > samePoint {
+			run = append(run, q)
+		}
+	}
+	for k := range segments {
+		a, b := pts[k], pts[(k+1)%len(pts)]
+		l := float64(dist(a, b))
+		at := 0.0
+		for left <= l-at {
+			at += left
+			t := float32(at / l)
+			q := geom.Point{X: a.X + (b.X-a.X)*t, Y: a.Y + (b.Y-a.Y)*t}
+			if on {
+				add(q)
+				ps.strokeRun(run, false, hw)
+			}
+			run = run[:0]
+			next()
+			if on {
+				run = append(run, q)
+			}
+		}
+		left -= l - at
+		if on {
+			add(b)
+		}
+	}
+	if on {
+		ps.strokeRun(run, false, hw)
+	}
+	ps.dash = run
 }
 
 // samePoint is how close, in pixels, two points of a line can be before the
@@ -387,10 +542,22 @@ func (ps *pathScratch) strokeRun(pts []geom.Point, closed bool, hw float32) {
 	// However wide the line, a few thousand make a circle.
 	hw = min(hw, maxHalfWidth)
 	ps.turn = min(max(math.Sqrt(0.4/float64(hw)), math.Pi/2048), math.Pi/4)
+	// A long line can have as many circles as it has points. Together they
+	// get no more than this many corners, however wide the line.
+	const most = 1 << 18
+	ps.turn = max(ps.turn, min(2*math.Pi*float64(len(pts))/most, math.Pi/4))
 	ps.hw, ps.straight = hw, hw*hw*float32(math.Cos(ps.turn))
 	ps.side = ps.side[:0]
 	if len(pts) == 1 {
-		ps.around(pts[0], geom.Point{Y: hw}, 2*math.Pi)
+		switch p := pts[0]; ps.style.Cap {
+		case RoundCap:
+			ps.around(p, geom.Point{Y: hw}, 2*math.Pi)
+		case SquareCap:
+			ps.side = append(ps.side, geom.Point{X: p.X - hw, Y: p.Y - hw}, geom.Point{X: p.X - hw, Y: p.Y + hw},
+				geom.Point{X: p.X + hw, Y: p.Y + hw}, geom.Point{X: p.X + hw, Y: p.Y - hw})
+		default:
+			return
+		}
 		ps.poly(ps.side)
 		return
 	}
@@ -405,7 +572,7 @@ func (ps *pathScratch) strokeRun(pts []geom.Point, closed bool, hw float32) {
 }
 
 // offset appends to side the path hw to the left of pts and, if the line is
-// not closed, the half circle round its end.
+// not closed, its end.
 func (ps *pathScratch) offset(pts []geom.Point, closed bool, hw float32) {
 	last := len(pts) - 1
 	// The normal and length of the segment that starts at each point.
@@ -459,7 +626,20 @@ func (ps *pathScratch) offset(pts []geom.Point, closed bool, hw float32) {
 		ps.join(pts[i], ns[i-1], ns[i], ls[i-1] > 0 && ls[i] > 0)
 	}
 	if !closed {
-		ps.around(pts[last], ns[last-1], math.Pi)
+		ps.end(pts[last], ns[last-1])
+	}
+}
+
+// end appends to side the end of the line at p, going round from p+n.
+func (ps *pathScratch) end(p, n geom.Point) {
+	switch ps.style.Cap {
+	case RoundCap:
+		ps.around(p, n, math.Pi)
+	case SquareCap:
+		p = add(p, geom.Point{X: n.Y, Y: -n.X})
+		fallthrough
+	default:
+		ps.side = append(ps.side, add(p, n), geom.Point{X: p.X - n.X, Y: p.Y - n.Y})
 	}
 }
 
@@ -472,7 +652,11 @@ func (ps *pathScratch) join(p, a, b geom.Point, meets bool) {
 	switch {
 	case dot < 0 && cross*cross <= 1e-10*hw2*hw2:
 		// Straight back, where rounding decides which side is the inside.
-		ps.around(p, a, math.Pi)
+		if ps.style.Join == RoundJoin {
+			ps.around(p, a, math.Pi)
+		} else {
+			ps.side = append(ps.side, add(p, a))
+		}
 		ps.side = append(ps.side, add(p, b))
 	case cross > 0 && !meets:
 		// Going by way of p keeps the overlap wound the same way as the rest.
@@ -483,6 +667,11 @@ func (ps *pathScratch) join(p, a, b geom.Point, meets bool) {
 		// The two sides cross at a+b scaled to reach both.
 		k := hw2 / (hw2 + dot)
 		ps.side = append(ps.side, geom.Point{X: p.X + (a.X+b.X)*k, Y: p.Y + (a.Y+b.Y)*k})
+	case ps.style.Join == MiterJoin && 2*hw2 <= ps.style.MiterLimit*ps.style.MiterLimit*(hw2+dot):
+		k := hw2 / (hw2 + dot)
+		ps.side = append(ps.side, geom.Point{X: p.X + (a.X+b.X)*k, Y: p.Y + (a.Y+b.Y)*k})
+	case ps.style.Join != RoundJoin:
+		ps.side = append(ps.side, add(p, a), add(p, b))
 	default:
 		ps.around(p, a, math.Atan2(float64(-cross), float64(dot)))
 		ps.side = append(ps.side, add(p, b))
