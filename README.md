@@ -61,7 +61,23 @@ To install the skill for Claude Code, copy `skills/gesso` into `.claude/skills/`
 
 ## Examples
 
-[**examples**](examples/README.md) has a picture of every feature next to the code that drew it: layout, buttons, controls, text, colour emoji, text fields, input methods, menus, tooltips, dialogs, a 100,000-row list, focus, icons and images, custom drawing, drag and drop, an infinite canvas, and partial repaint. The apps pictured above are there too, [workbench](examples/workbench), [chat](examples/chat) and [diff](examples/diff), with [tiles](examples/tiles) on an infinite canvas and the interactive [gallery](examples/gallery) of every widget, overlay, native dialog and gesture. Every picture is regenerated with `go run ./cmd/shots`.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/images/collage-dark.png">
+    <img src="examples/images/collage-light.png" alt="Twelve pieces of gesso side by side: controls, a menu, a chart, buttons, many scripts and emoji, a 100,000-row list, a dialog, icons and images, text styles, text fields, tiles on a canvas, and Japanese input" width="100%">
+  </picture>
+</p>
+
+[**examples**](examples/README.md) has a picture of every feature next to the code that drew it: layout, buttons, controls, text, colour emoji, text fields, input methods, menus, tooltips, dialogs, a 100,000-row list, focus, icons and images, custom drawing, drag and drop, an infinite canvas, and partial repaint. The apps pictured above are there too, [workbench](examples/workbench), [chat](examples/chat) and [diff](examples/diff), with the interactive [gallery](examples/gallery) of every widget, overlay, native dialog and gesture. Every picture is drawn by gesso and regenerated with `go run ./cmd/shots`.
+
+[Tiles](examples/tiles) puts live panels on an infinite canvas to pan, zoom and rearrange:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="examples/images/canvas-dark.png">
+    <img src="examples/images/canvas-light.png" alt="Panels tiled on an infinite canvas: a to-do list, logs, charts and a note" width="100%">
+  </picture>
+</p>
 
 ## Add it
 

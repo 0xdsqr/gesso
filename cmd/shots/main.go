@@ -1,6 +1,6 @@
 // Command shots renders the scenes in scenes.go to PNGs, in light and dark,
 // and writes examples/README.md with each picture next to the code that drew
-// it. It also draws the sample apps pictured in the main README. Every pixel
+// it. It also draws the collage and the sample apps in the main README. Every pixel
 // comes from the same CPU renderer a window uses, so the pictures are exactly
 // what an app shows.
 //
@@ -46,7 +46,7 @@ const scale = 2
 
 func main() {
 	out := flag.String("out", "examples", "directory for README.md and images/")
-	only := flag.String("only", "", "render just the scene with this name")
+	only := flag.String("only", "", "render just the scene with this name, or the collage")
 	apps := flag.Bool("apps", true, "also draw the sample apps pictured in the README")
 	appsOut := flag.String("apps-out", "examples/images", "directory for the sample app pictures")
 	flag.Parse()
@@ -87,16 +87,21 @@ func main() {
 			fail(err)
 		}
 	}
+	if *only == "" || *only == "collage" {
+		if err := saveCollage(*out, fonts); err != nil {
+			fail(err)
+		}
+	}
 	if *apps {
 		if err := os.MkdirAll(*appsOut, 0o755); err != nil {
 			fail(err)
 		}
 		for _, shot := range appShots {
-			name := shot[0]
+			name := shot.name
 			for _, dark := range []bool{false, true} {
 				path := filepath.Join(*appsOut, name+"-"+mode(dark)+".png")
 				start := time.Now()
-				cmd := exec.Command("go", append([]string{"run", "./examples/" + name}, shot[1:]...)...)
+				cmd := exec.Command("go", append([]string{"run", "./examples/" + shot.app}, shot.args...)...)
 				cmd.Env = append(os.Environ(), "GESSO_PNG="+path, "GESSO_APPEARANCE="+mode(dark))
 				cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 				if err := cmd.Run(); err != nil {
@@ -108,10 +113,18 @@ func main() {
 	}
 }
 
-// appShots are the example apps pictured at the top of the README, each
-// with the arguments to run it with. Each is drawn by running it with
-// GESSO_PNG set; see package app.
-var appShots = [][]string{{"workbench"}, {"chat"}, {"diff", "-split"}}
+// appShots are the example apps pictured in the main README. Each is drawn
+// by running it with GESSO_PNG set; see package app.
+var appShots = []struct {
+	name string // the picture's name
+	app  string // the directory under examples
+	args []string
+}{
+	{name: "workbench", app: "workbench"},
+	{name: "chat", app: "chat"},
+	{name: "diff", app: "diff", args: []string{"-split"}},
+	{name: "canvas", app: "tiles"},
+}
 
 const readmeHead = `# Examples
 
