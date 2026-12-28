@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -86,15 +87,36 @@ func viewPoint(view, ev objc.ID) geom.Point {
 	return geom.Point{X: float32(p.X), Y: float32(b.H - p.Y)}
 }
 
+// dragged is what the drag over a window carries. It can be large, and does not
+// change on the way, so it is read once.
+var dragged struct {
+	number int // which drag it is
+	paths  []string
+	text   string
+}
+
 func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
 	p := info.Point(sel("draggingLocation"))
 	p = view.Point(sel("convertPoint:fromView:"), p, objc.ID(0))
 	b := view.Rect(sel("bounds"))
 	e := input.Event{Kind: kind, Pos: geom.Point{X: float32(p.X), Y: float32(b.H - p.Y)}}
 	e.Own = info.Send(sel("draggingSource")) == view
-	if kind == input.DragLeave {
-		return e
+	if kind != input.DragLeave {
+		number := info.Int(sel("draggingSequenceNumber"))
+		if kind == input.DragEnter || number != dragged.number {
+			dragged.number = number
+			dragged.paths, dragged.text = draggedContent(info)
+		}
+		e.Paths, e.Text = slices.Clone(dragged.paths), dragged.text
 	}
+	if kind == input.DragLeave || kind == input.DragDrop {
+		dragged.number, dragged.paths, dragged.text = 0, nil, ""
+	}
+	return e
+}
+
+// draggedContent returns the files that the drag carries, or else its text.
+func draggedContent(info objc.ID) (paths []string, text string) {
 	pb := info.Send(sel("draggingPasteboard"))
 	opts := class("NSDictionary").Send(sel("dictionaryWithObject:forKey:"),
 		class("NSNumber").Send(sel("numberWithBool:"), true), fileURLsOnly)
@@ -103,15 +125,15 @@ func dragEvent(view, info objc.ID, kind input.Kind) input.Event {
 	if urls != 0 {
 		n := urls.Uint(sel("count"))
 		for i := range n {
-			e.Paths = append(e.Paths, goString(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))))
+			paths = append(paths, goString(urls.Send(sel("objectAtIndex:"), i).Send(sel("path"))))
 		}
 	}
-	if len(e.Paths) == 0 {
+	if len(paths) == 0 {
 		if s := pb.Send(sel("stringForType:"), pasteboardString); s != 0 {
-			e.Text = goString(s)
+			text = goString(s)
 		}
 	}
-	return e
+	return paths, text
 }
 
 func modifiers(ev objc.ID) input.Modifiers {

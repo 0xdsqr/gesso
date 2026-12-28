@@ -534,6 +534,7 @@ func registerClasses() error {
 		onWindow("windowDidEnterFullScreen:", func(w *Window) { w.fullScreenIs(true) }),
 		onWindow("windowDidExitFullScreen:", func(w *Window) { w.fullScreenIs(false) }),
 		onWindow("windowDidFailToEnterFullScreen:", func(w *Window) { w.wantFull = false }),
+		onWindow("windowDidFailToExitFullScreen:", func(w *Window) { w.wantFull = true }),
 		{Name: "gessoPanel", Sig: objc.Void, Fn: func(objc.ID, *objc.Msg) { runPanels() }},
 		{Name: "gessoDrain", Sig: objc.Void, Fn: func(objc.ID, *objc.Msg) { drainPosted() }},
 		{Name: "gessoColor:", Sig: objc.VoidID, Fn: func(_ objc.ID, m *objc.Msg) { colorFromPanel(m.ID()) }},

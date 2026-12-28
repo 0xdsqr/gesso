@@ -88,8 +88,8 @@ func Notify(n Notification, done func(error)) {
 		uint(unAuthorizationAlert|unAuthorizationSound), allowed)
 }
 
-// freeLater frees a block the system called on one of its own threads, which
-// still lets go of the block after the call returns.
+// freeLater frees a block that the system may still let go of after calling it,
+// as it does on threads of its own.
 func freeLater(b *objc.Block) { time.AfterFunc(time.Minute, b.Free) }
 
 // withCategories calls fn once it knows the sets of buttons that notifications

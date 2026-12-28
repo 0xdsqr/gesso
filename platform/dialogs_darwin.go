@@ -126,8 +126,8 @@ func (w *Window) showSheet(p objc.ID, answer func(result int)) {
 		w.sheets = slices.DeleteFunc(w.sheets, func(o *sheet) bool { return o == s })
 		s.finish(m.Int())
 		Post(func() {
-			s.block.Free()
 			p.Send(sel("release"))
+			freeLater(s.block) // something may still hold the panel
 		})
 	})
 	w.sheets = append(w.sheets, s)
