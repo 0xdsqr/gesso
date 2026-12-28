@@ -172,11 +172,14 @@ func (s *Shaper) Shape(rs []rune, lo, hi int, script Script, rightToLeft bool) [
 		}
 	}
 	p.Position(r)
+	letter := -1
 	for i := range r.Glyphs {
 		g := &r.Glyphs[i]
-		if g.Class == opentype.Mark && p.info.indic == nil {
-			if !p.PlacesMarks() {
-				s.placeMark(r, i)
+		if g.Class != opentype.Mark {
+			letter = i
+		} else if p.info.indic == nil {
+			if !p.PlacesMarks() && letter >= 0 {
+				s.placeMark(r, i, letter)
 			}
 			g.Advance = 0
 		}
@@ -185,22 +188,15 @@ func (s *Shaper) Shape(rs []rune, lo, hi int, script Script, rightToLeft bool) [
 	return r.Glyphs
 }
 
-// placeMark puts a mark over the middle of its letter for a font that does
-// not say where it goes.
-func (s *Shaper) placeMark(r *opentype.Run, i int) {
-	j := i - 1
-	for j >= 0 && r.Glyphs[j].Class == opentype.Mark {
-		j--
-	}
-	if j < 0 {
-		return
-	}
+// placeMark puts the mark at i over the middle of its letter, for a font that
+// does not say where it goes.
+func (s *Shaper) placeMark(r *opentype.Run, i, letter int) {
 	var o opentype.Outline
 	if s.font.Load(&o, r.Glyphs[i].ID) != nil || len(o.Segments) == 0 {
 		return
 	}
 	lo, hi := o.Bounds()
-	base := r.Glyphs[j].Advance
+	base := r.Glyphs[letter].Advance
 	x := base/2 - int32((lo.X+hi.X)/2)
 	if !r.RightToLeft {
 		x -= base // the pen is past the letter by now
@@ -316,17 +312,7 @@ func (s *Shaper) normalize(p *plan, script Script) {
 	for _, c := range in {
 		split(c, 0)
 	}
-	// Put marks in order.
-	for i := 1; i < len(out); i++ {
-		c := order(out[i].r)
-		if c == 0 {
-			continue
-		}
-		for j := i; j > 0 && order(out[j-1].r) > c; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-			out[j].index, out[j-1].index = min(out[j].index, out[j-1].index), min(out[j].index, out[j-1].index)
-		}
-	}
+	sortMarks(out)
 	// Put letters and marks together.
 	w, base := 0, -1
 	last := uint8(0) // the order of the last mark that stayed apart
@@ -347,6 +333,35 @@ func (s *Shaper) normalize(p *plan, script Script) {
 		w++
 	}
 	s.chars = append(s.chars[:0], out[:w]...)
+}
+
+// sortMarks puts the marks of each letter in order. One that moves in front of
+// others takes the lowest index of them, so that indexes still go up.
+func sortMarks(cs []char) {
+	for i := 0; i < len(cs); i++ {
+		last := order(cs[i].r)
+		if last == 0 {
+			continue
+		}
+		start, sorted := i, true
+		for i+1 < len(cs) {
+			o := order(cs[i+1].r)
+			if o == 0 {
+				break
+			}
+			sorted = sorted && last <= o
+			last = o
+			i++
+		}
+		if sorted {
+			continue
+		}
+		marks := cs[start : i+1]
+		slices.SortStableFunc(marks, func(a, b char) int { return int(order(a.r)) - int(order(b.r)) })
+		for j := len(marks) - 2; j >= 0; j-- {
+			marks[j].index = min(marks[j].index, marks[j+1].index)
+		}
+	}
 }
 
 // Values of Joining_Type, in the order ucdgen numbers them.

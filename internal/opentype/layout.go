@@ -78,6 +78,9 @@ type Run struct {
 	ligs uint16
 	work int // how much more may be done, so that damaged fonts end
 	most int // how many glyphs there may be
+
+	pen          []int32 // for Finish: how far the glyphs before each one go
+	markAt, base int     // the last mark that baseOf looked for, and its answer
 }
 
 // Feature is a set of a font's substitutions or adjustments.
@@ -224,29 +227,41 @@ func collect(t, list, script table, want []Feature, extension int, required bool
 	}
 	slices.Sort(order)
 	var out []lookup
-	total := 0
+	left, work := maxSubtables, maxStarts
 	for _, i := range order {
-		l, ok := readLookup(list, i, extension)
-		if total += len(l.subs); !ok || total > maxSubtables {
+		l, ok := readLookup(list, i, extension, left)
+		if !ok {
 			continue
 		}
+		left -= len(l.subs)
 		w := picked[i]
 		l.mask, l.exact, l.bound = w.Mask, w.Exact, w.Syllable
 		for _, s := range l.subs {
-			l.starts(s, extension)
+			l.starts(s, extension, &work)
 		}
 		out = append(out, l)
 	}
 	return out
 }
 
-func readLookup(list table, i, extension int) (l lookup, ok bool) {
+// maxStarts is how many glyphs and ranges of them are read to find out where
+// the lookups of a feature list can start. The subtables of a damaged font can
+// all share one long table of them.
+const maxStarts = 1 << 20
+
+var anyGlyph = [4]uint64{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
+
+// readLookup reads the lookup at i, unless it has more than most subtables.
+func readLookup(list table, i, extension, most int) (l lookup, ok bool) {
 	if i >= list.u16(0) {
 		return l, false
 	}
 	t := list.from(list.u16(2 + 2*i))
 	l.kind, l.flags, l.filter = t.u16(0), t.u16(2), -1
 	n := t.count(t.u16(4), 6, 2)
+	if n > most {
+		return l, false
+	}
 	if l.flags&flagFilter != 0 {
 		l.filter = t.u16(6 + 2*n)
 	}
@@ -264,8 +279,12 @@ func readLookup(list table, i, extension int) (l lookup, ok bool) {
 	return l, l.kind != extension && len(l.subs) > 0
 }
 
-// starts notes the glyphs that the subtable can start at.
-func (l *lookup) starts(s table, extension int) {
+// starts notes the glyphs that the subtable can start at, or that it may be
+// any of them once work has run out.
+func (l *lookup) starts(s table, extension int, work *int) {
+	if l.first == anyGlyph {
+		return
+	}
 	at := 2
 	context := 5
 	if extension == kindPosExtension {
@@ -282,8 +301,8 @@ func (l *lookup) starts(s table, extension int) {
 	}
 	cov := s.from(s.u16(at))
 	set := func(lo, hi int) {
-		if hi-lo >= 255 {
-			l.first = [4]uint64{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
+		if *work -= max(hi-lo, 0) + 1; *work < 0 || hi-lo >= 255 {
+			l.first = anyGlyph
 			return
 		}
 		for g := lo; g <= hi; g++ {
@@ -293,11 +312,17 @@ func (l *lookup) starts(s table, extension int) {
 	switch cov.u16(0) {
 	case 1:
 		for i := range cov.count(cov.u16(2), 4, 2) {
+			if l.first == anyGlyph {
+				return
+			}
 			g := cov.u16(4 + 2*i)
 			set(g, g)
 		}
 	case 2:
 		for i := range cov.count(cov.u16(2), 4, 6) {
+			if l.first == anyGlyph {
+				return
+			}
 			set(cov.u16(4+6*i), cov.u16(6+6*i))
 		}
 	}
@@ -961,7 +986,7 @@ func (p *Plan) context(r *Run, l *lookup, s table, i, depth int, subs bool) (nex
 			if !subs {
 				list, extension = p.poss, kindPosExtension
 			}
-			nested, ok := readLookup(list, q.actions.u16(4*k+2), extension)
+			nested, ok := readLookup(list, q.actions.u16(4*k+2), extension, maxSubtables)
 			if !ok {
 				continue
 			}
@@ -1009,6 +1034,7 @@ func (p *Plan) context(r *Run, l *lookup, s table, i, depth int, subs bool) (nex
 
 // Position gives the glyphs their advances and offsets.
 func (p *Plan) Position(r *Run) {
+	r.markAt = -1
 	for i := range r.Glyphs {
 		g := &r.Glyphs[i]
 		g.Advance, g.X, g.Y, g.attach = int32(p.f.Advance(g.ID)), 0, 0, 0
@@ -1045,6 +1071,12 @@ func (p *Plan) Position(r *Run) {
 // Finish moves glyphs to what they are attached to. It comes after anything
 // that changes advances.
 func (p *Plan) Finish(r *Run) {
+	r.pen = append(r.pen[:0], 0)
+	pen := int32(0)
+	for i := range r.Glyphs {
+		pen += r.Glyphs[i].Advance
+		r.pen = append(r.pen, pen)
+	}
 	for i := range r.Glyphs {
 		r.settle(i, 0)
 	}
@@ -1068,14 +1100,25 @@ func (r *Run) settle(i, depth int) {
 	g.X += to.X
 	// The pen is not where it was at the other glyph.
 	if r.RightToLeft {
-		for k := at + 1; k <= i; k++ {
-			g.X += r.Glyphs[k].Advance
-		}
+		g.X += r.pen[i+1] - r.pen[at+1]
 	} else {
-		for k := at; k < i; k++ {
-			g.X -= r.Glyphs[k].Advance
-		}
+		g.X -= r.pen[i] - r.pen[at]
 	}
+}
+
+// baseOf returns the last glyph before i that is not a mark, or -1. The marks
+// of a letter ask one after the other, so it goes on from the last answer.
+func (r *Run) baseOf(i int) int {
+	j := i - 1
+	for j >= 0 && (r.Glyphs[j].Class == Mark || r.Glyphs[j].Joiner != Visible) {
+		if j == r.markAt {
+			j = r.base
+			break
+		}
+		j--
+	}
+	r.markAt, r.base = i, j
+	return j
 }
 
 // value adjusts the glyph by a value record with the fields format has bits
@@ -1208,9 +1251,9 @@ func (p *Plan) cursive(r *Run, l *lookup, s table, i, index int) bool {
 // attachMark puts the mark at i on the glyph before it that it belongs to.
 func (p *Plan) attachMark(r *Run, l *lookup, s table, i, index int) bool {
 	g := &r.Glyphs[i]
-	j := i - 1
+	var j int
 	if l.kind == 6 {
-		j = p.find(r, l, j, -1, 0, true, func(*ShapedGlyph) bool { return true })
+		j = p.find(r, l, i-1, -1, 0, true, func(*ShapedGlyph) bool { return true })
 		if j < 0 || r.Glyphs[j].Class != Mark {
 			return false
 		}
@@ -1222,10 +1265,7 @@ func (p *Plan) attachMark(r *Run, l *lookup, s table, i, index int) bool {
 			}
 		}
 	} else {
-		for j >= 0 && (r.Glyphs[j].Class == Mark || r.Glyphs[j].Joiner != Visible) {
-			j--
-		}
-		if j < 0 {
+		if j = r.baseOf(i); j < 0 {
 			return false
 		}
 	}
