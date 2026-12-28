@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
+	"image/color"
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
@@ -50,12 +51,13 @@ func NewImage(src image.Image) *Image {
 	return &Image{pix: rgba.Pix, w: b.Dx(), h: b.Dy(), opaque: opaque(rgba.Pix)}
 }
 
-// maxDecodedPixels is how large a picture DecodeImage takes. Once decoded,
-// that is 400 MB.
-const maxDecodedPixels = 100_000_000
+// maxDecodedBytes is how much memory DecodeImage may take: what the decoder
+// makes, and the copy that is drawn.
+const maxDecodedBytes = 800_000_000
 
 // ErrImageTooLarge is returned by [DecodeImage] for a picture of more than a
-// hundred million pixels. A small file can claim to hold one and use up the
+// hundred million pixels, or two thirds of that with 16 bits to a colour. A
+// small file can claim to hold one and use up the
 // memory.
 var ErrImageTooLarge = errors.New("gfx: image too large")
 
@@ -66,7 +68,11 @@ func DecodeImage(r io.Reader) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if size.Height > 0 && size.Width > maxDecodedPixels/size.Height {
+	each := 4 + 4
+	if size.ColorModel == color.RGBA64Model || size.ColorModel == color.NRGBA64Model {
+		each = 8 + 4
+	}
+	if size.Height > 0 && size.Width > maxDecodedBytes/each/size.Height {
 		return nil, ErrImageTooLarge
 	}
 	src, _, err := image.Decode(io.MultiReader(&start, r))

@@ -95,17 +95,42 @@ func TestShadowAroundWithoutBlur(t *testing.T) {
 }
 
 func TestDecodeImageTooLarge(t *testing.T) {
-	var b bytes.Buffer
-	b.WriteString("\x89PNG\r\n\x1a\n")
-	head := make([]byte, 13)
-	binary.BigEndian.PutUint32(head, 30000)
-	binary.BigEndian.PutUint32(head[4:], 30000)
-	head[8], head[9] = 8, 6
-	b.Write([]byte{0, 0, 0, 13})
-	chunk := append([]byte("IHDR"), head...)
-	b.Write(binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(chunk)))
-	if _, err := DecodeImage(&b); !errors.Is(err, ErrImageTooLarge) {
-		t.Errorf("got %v", err)
+	for _, tt := range []struct {
+		side  uint32
+		depth byte
+		large bool
+	}{
+		{30000, 8, true},
+		{9000, 8, false},
+		{9000, 16, true},
+		{8000, 16, false},
+	} {
+		var b bytes.Buffer
+		b.WriteString("\x89PNG\r\n\x1a\n")
+		head := make([]byte, 13)
+		binary.BigEndian.PutUint32(head, tt.side)
+		binary.BigEndian.PutUint32(head[4:], tt.side)
+		head[8], head[9] = tt.depth, 6
+		b.Write([]byte{0, 0, 0, 13})
+		chunk := append([]byte("IHDR"), head...)
+		b.Write(binary.BigEndian.AppendUint32(chunk, crc32.ChecksumIEEE(chunk)))
+		// The file ends here, so one that is not too large fails otherwise.
+		if _, err := DecodeImage(&b); err == nil || errors.Is(err, ErrImageTooLarge) != tt.large {
+			t.Errorf("%d pixels square of %d bits: got %v", tt.side, tt.depth, err)
+		}
+	}
+}
+
+func TestHugeRoundRect(t *testing.T) {
+	for _, size := range []float32{1e6, 1e12, 1e20, 1e30} {
+		c := NewCanvas(20, 20, 1)
+		c.FillRoundRect(geom.Rect{X: -size / 2, Y: -size / 2, W: size, H: size}, size, Color{A: 255})
+		for i := 3; i < len(c.Pix); i += 4 {
+			if c.Pix[i] != 255 {
+				t.Errorf("size %g: pixel %d is not filled", size, i/4)
+				break
+			}
+		}
 	}
 }
 

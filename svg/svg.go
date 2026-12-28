@@ -76,6 +76,10 @@ const (
 
 // shape is something to draw, or the start or end of a layer: shapes drawn
 // apart and then put on what is below them as one, faded.
+// maxDashes is how many numbers a stroke-dasharray may have. Lines with more
+// are solid.
+const maxDashes = 1 << 10
+
 type shape struct {
 	kind    shapeKind
 	alpha   float32   // of a layer
@@ -83,7 +87,8 @@ type shape struct {
 	segs    []seg
 	fill    paint
 	stroke  paint
-	line    gfx.Stroke
+	line    gfx.Stroke // Dash is shared by shapes, and to be made dash times longer
+	dash    float32
 	fillOp  float32
 	strokeO float32
 	evenOdd bool
@@ -341,7 +346,10 @@ func inherit(st style, a map[string]string) style {
 		st.line.MiterLimit = v
 	}
 	if v, ok := a["stroke-dasharray"]; ok && v != "inherit" {
-		st.line.Dash = floats(strings.ReplaceAll(v, "px", " "))
+		// Every shape that inherits the list goes through it to be drawn.
+		if st.line.Dash = floats(strings.ReplaceAll(v, "px", " ")); len(st.line.Dash) > maxDashes {
+			st.line.Dash = nil
+		}
 	}
 	if v, ok := a["stroke-dashoffset"]; ok {
 		st.line.DashOffset = parseLen(v)
@@ -445,11 +453,7 @@ func (ic *Icon) add(st style, segs []seg) {
 	k := st.m.scale()
 	line.Width *= k
 	line.DashOffset *= k
-	line.Dash = make([]float32, len(st.line.Dash))
-	for i, d := range st.line.Dash {
-		line.Dash[i] = d * k
-	}
-	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, line: line, fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd, m: st.m, box: box}
+	sh := shape{segs: segs, fill: st.fill, stroke: st.stroke, line: line, dash: k, fillOp: st.fillOp * st.opacity, strokeO: st.strokeOp * st.opacity, evenOdd: st.evenOdd, m: st.m, box: box}
 	if !(sh.line.Width > 0) {
 		sh.stroke.kind = paintNone
 	}
@@ -788,6 +792,7 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 	base := c
 	var layers []layer // those before depth are in use, the rest empty
 	depth := 0
+	var dash []float32
 	for _, sh := range ic.shapes {
 		switch sh.kind {
 		case kindLayer:
@@ -834,9 +839,9 @@ func (ic *Icon) raster(w, h, x, y float64, rw, rh int, col gfx.Color) *raster {
 		k := float32(s)
 		sh.line.Width *= k
 		sh.line.DashOffset *= k
-		dash := make([]float32, len(sh.line.Dash))
-		for i, d := range sh.line.Dash {
-			dash[i] = d * k
+		dash = dash[:0]
+		for _, d := range sh.line.Dash {
+			dash = append(dash, d*sh.dash*k)
 		}
 		sh.line.Dash = dash
 		paint := func(p paint, op float32, draw func(c *gfx.Canvas, col gfx.Color)) {

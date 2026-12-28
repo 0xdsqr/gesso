@@ -89,3 +89,20 @@ func BenchmarkManyGradients(b *testing.B) {
 		ic.Draw(c, geom.Rect{W: 1000, H: 1000}, gfx.Hex(0))
 	}
 }
+
+// TestDashesShared checks that shapes do not each keep the dashes of the group
+// they are in, and that a list too long to use is left out.
+func TestDashesShared(t *testing.T) {
+	group := func(dashes, shapes int) *Icon {
+		return MustParse(`<svg viewBox="0 0 10 10"><g stroke="red" stroke-dasharray="` + strings.Repeat("1 ", dashes) + `">` +
+			strings.Repeat(`<path d="M0 0h1" transform="scale(2)"/>`, shapes) + `</g></svg>`)
+	}
+	ic := group(6, 2)
+	a, b := ic.shapes[0].line.Dash, ic.shapes[1].line.Dash
+	if len(a) != 6 || &a[0] != &b[0] {
+		t.Errorf("two shapes have lists of their own")
+	}
+	if n := len(group(maxDashes+1, 1).shapes[0].line.Dash); n != 0 {
+		t.Errorf("kept %d dashes", n)
+	}
+}

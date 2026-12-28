@@ -419,13 +419,13 @@ func halfAt(dy, hw, hh, r float32) float32 {
 }
 
 func band(cx, lo, hi float32, x0, x1 int) (l0, l1, r0, r1 int) {
-	first := int(math.Ceil(float64(cx - hi - 0.5)))
-	last := int(math.Floor(float64(cx+hi-0.5))) + 1
+	first := pxClamp(math.Ceil(float64(cx-hi-0.5)), x0, x1)
+	last := pxClamp(math.Floor(float64(cx+hi-0.5))+1, x0, x1)
 	if lo < 0 {
-		return max(first, x0), min(last, x1), 0, 0
+		return first, last, 0, 0
 	}
-	l0, l1 = max(first, x0), min(int(math.Ceil(float64(cx-lo-0.5))), x1)
-	r0, r1 = max(int(math.Floor(float64(cx+lo-0.5)))+1, x0), min(last, x1)
+	l0, l1 = first, pxClamp(math.Ceil(float64(cx-lo-0.5)), x0, x1)
+	r0, r1 = pxClamp(math.Floor(float64(cx+lo-0.5))+1, x0, x1), last
 	if l1 > r0 {
 		r0 = l1
 	}
