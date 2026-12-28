@@ -2,6 +2,7 @@ package objc
 
 import (
 	"math"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -67,6 +68,7 @@ func (id ID) Invoke(args ...any) {
 	c.int(uintptr(id), 8)
 	c.args(args)
 	c.do()
+	runtime.KeepAlive(args)
 	c.free()
 }
 

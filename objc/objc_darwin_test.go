@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -469,5 +470,28 @@ func TestInvoke(t *testing.T) {
 	ID(unsafe.Pointer(b)).Invoke(uint(8), uint(0xFFFFFF00), uint(0xFF01))
 	if want := []any{uint(7), true, false, uint(8), false, true}; !slices.Equal(got, want) {
 		t.Errorf("block got %v, want %v", got, want)
+	}
+}
+
+// TestInvokeKeepsArguments checks that Go memory passed to a block is not
+// collected while the block runs.
+func TestInvokeKeepsArguments(t *testing.T) {
+	var gone atomic.Bool
+	early := false
+	b := NewBlock(func(*Msg) {
+		for range 5 {
+			runtime.GC()
+			time.Sleep(time.Millisecond)
+		}
+		early = gone.Load()
+	})
+	defer b.Free()
+	func() {
+		v := new([64]int)
+		runtime.SetFinalizer(v, func(*[64]int) { gone.Store(true) })
+		ID(uintptr(unsafe.Pointer(b))).Invoke(ToC(unsafe.Pointer(v)))
+	}()
+	if early {
+		t.Error("the argument was collected during the call")
 	}
 }
